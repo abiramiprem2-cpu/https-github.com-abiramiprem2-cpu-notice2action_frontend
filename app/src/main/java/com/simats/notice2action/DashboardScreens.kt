@@ -594,15 +594,16 @@ fun DashboardScreen(
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
+                                val hasAnyActivity = allDocs.isNotEmpty() || TaskManager.tasks.isNotEmpty()
                                 Text(
-                                    text = "All Tasks Completed! 🎉",
+                                    text = if (hasAnyActivity) "All Tasks Completed! 🎉" else "No Upcoming Deadlines",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF0F172A)
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "No pending actions. You are completely up to date.",
+                                    text = if (hasAnyActivity) "No pending actions. You are completely up to date." else "Upload or scan a document to extract deadlines and tasks.",
                                     fontSize = 11.sp,
                                     color = Color(0xFF64748B)
                                 )

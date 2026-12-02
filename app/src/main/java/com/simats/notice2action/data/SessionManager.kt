@@ -90,6 +90,10 @@ object SessionManager {
         editor.putString(KEY_USER_PASSWORD, password)
         editor.commit()
         UserSession.clear()
+        DocumentManager.clearSessionData()
+        TaskManager.clearSessionData()
+        ReminderManager.clearSessionData()
+        DocumentAnalysisSession.reset()
     }
 
     fun saveDocumentSecurity(context: Context, pin: String, isLocked: Boolean = true) {

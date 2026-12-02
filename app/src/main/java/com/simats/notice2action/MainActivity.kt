@@ -139,9 +139,6 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     LanguageManager.init(context)
-                    DocumentManager.init(context)
-                    TaskManager.init(context)
-                    ReminderManager.init(context)
                     DocumentAnalysisSession.documentPin = SessionManager.getDocumentPin(context)
                     DocumentAnalysisSession.isDocumentLocked = SessionManager.isDocumentLocked(context)
                     if (currentScreen == AppScreen.SPLASH) {
@@ -153,6 +150,9 @@ class MainActivity : ComponentActivity() {
                         if (isLoggedIn && savedUser != null) {
                             // Instant restore
                             UserSession.currentUser = savedUser
+                            DocumentManager.init(context, forceReload = true)
+                            TaskManager.init(context, forceReload = true)
+                            ReminderManager.init(context, forceReload = true)
                             // Background refresh session
                             if (savedEmail.isNotBlank() && savedPassword.isNotBlank()) {
                                 CoroutineScope(Dispatchers.IO).launch {
@@ -176,8 +176,11 @@ class MainActivity : ComponentActivity() {
                                     val user = loginRes.getOrNull()!!
                                     withContext(Dispatchers.Main) {
                                         UserSession.currentUser = user
+                                        SessionManager.saveSession(context, user, savedPassword)
+                                        DocumentManager.init(context, forceReload = true)
+                                        TaskManager.init(context, forceReload = true)
+                                        ReminderManager.init(context, forceReload = true)
                                     }
-                                    SessionManager.saveSession(context, user, savedPassword)
                                     delay(800L)
                                     currentScreen = AppScreen.MAIN
                                 } else {
@@ -220,7 +223,12 @@ class MainActivity : ComponentActivity() {
                         }
                         AppScreen.LOGIN -> {
                             LoginScreen(
-                                onLoginSuccess = { currentScreen = AppScreen.MAIN },
+                                onLoginSuccess = {
+                                    DocumentManager.init(context, forceReload = true)
+                                    TaskManager.init(context, forceReload = true)
+                                    ReminderManager.init(context, forceReload = true)
+                                    currentScreen = AppScreen.MAIN
+                                },
                                 onCreateAccountClicked = { currentScreen = AppScreen.CREATE_ACCOUNT },
                                 onForgotPasswordClicked = { currentScreen = AppScreen.FORGOT_PASSWORD },
                                 onBackClicked = { currentScreen = AppScreen.ONBOARDING_2 }
@@ -228,7 +236,12 @@ class MainActivity : ComponentActivity() {
                         }
                         AppScreen.CREATE_ACCOUNT -> {
                             CreateAccountScreen(
-                                onCreateSuccess = { currentScreen = AppScreen.MAIN },
+                                onCreateSuccess = {
+                                    DocumentManager.init(context, forceReload = true)
+                                    TaskManager.init(context, forceReload = true)
+                                    ReminderManager.init(context, forceReload = true)
+                                    currentScreen = AppScreen.MAIN
+                                },
                                 onBackToLogin = { currentScreen = AppScreen.LOGIN }
                             )
                         }

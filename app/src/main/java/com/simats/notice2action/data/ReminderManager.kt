@@ -12,7 +12,7 @@ import java.util.UUID
 data class ReminderItemModel(
     val id: String = UUID.randomUUID().toString(),
     val taskId: String = UUID.randomUUID().toString(),
-    val userId: String = UserSession.currentUser?.id?.toString() ?: "1",
+    val userId: String = UserSession.currentUser?.id?.toString() ?: "0",
     val title: String,
     val scheduledTime: String,
     val deadline: String,
@@ -25,17 +25,29 @@ data class ReminderItemModel(
 
 object ReminderManager {
     private const val PREF_NAME = "notice2action_reminders_pref"
-    private const val KEY_REMINDERS_JSON = "saved_reminders_json"
+    private const val KEY_REMINDERS_PREFIX = "saved_reminders_json_"
 
     val reminders = mutableStateListOf<ReminderItemModel>()
-    private var isInitialized = false
+    private var initializedForUserId: Int = -1
 
-    fun init(context: Context) {
-        if (isInitialized && reminders.isNotEmpty()) return
-        isInitialized = true
+    private fun resolveUserId(context: Context): Int {
+        return UserSession.currentUser?.id ?: SessionManager.getSavedUser(context)?.id ?: 0
+    }
+
+    private fun prefsKeyForUser(userId: Int): String = "$KEY_REMINDERS_PREFIX$userId"
+
+    fun init(context: Context, forceReload: Boolean = false) {
+        val userId = resolveUserId(context)
+        if (userId <= 0) {
+            reminders.clear()
+            initializedForUserId = -1
+            return
+        }
+        if (!forceReload && initializedForUserId == userId) return
+        initializedForUserId = userId
 
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        val jsonStr = prefs.getString(KEY_REMINDERS_JSON, null)
+        val jsonStr = prefs.getString(prefsKeyForUser(userId), null)
 
         reminders.clear()
 
@@ -44,11 +56,13 @@ object ReminderManager {
                 val array = JSONArray(jsonStr)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
+                    val remId = obj.optString("id", UUID.randomUUID().toString())
+                    if (remId == "rem_init_1" || remId == "rem_init_2") continue
                     reminders.add(
                         ReminderItemModel(
-                            id = obj.optString("id", UUID.randomUUID().toString()),
+                            id = remId,
                             taskId = obj.optString("taskId", UUID.randomUUID().toString()),
-                            userId = obj.optString("userId", "1"),
+                            userId = obj.optString("userId", userId.toString()),
                             title = obj.optString("title", ""),
                             scheduledTime = obj.optString("scheduledTime", ""),
                             deadline = obj.optString("deadline", ""),
@@ -62,11 +76,12 @@ object ReminderManager {
                 }
             } catch (_: Exception) {}
         }
+        // Do NOT seed starter reminders; reminders remain empty until user inserts a document or creates one
+    }
 
-        if (reminders.isEmpty()) {
-            reminders.addAll(createStarterReminders())
-            saveToPrefs(context)
-        }
+    fun clearSessionData() {
+        reminders.clear()
+        initializedForUserId = -1
     }
 
     fun addFromActionTask(
@@ -94,9 +109,11 @@ object ReminderManager {
             "${task.dateTime} • 9:00 AM"
         }
 
+        val uid = if (context != null) resolveUserId(context).toString() else (UserSession.currentUser?.id?.toString() ?: "0")
         val newReminder = ReminderItemModel(
             id = UUID.randomUUID().toString(),
             taskId = task.id,
+            userId = uid,
             title = task.title,
             scheduledTime = calculatedScheduled,
             deadline = task.dateTime,
@@ -130,9 +147,11 @@ object ReminderManager {
         preset: String = "1 day before (9:00 AM)",
         context: Context? = null
     ) {
+        val uid = if (context != null) resolveUserId(context).toString() else (UserSession.currentUser?.id?.toString() ?: "0")
         val newReminder = ReminderItemModel(
             id = UUID.randomUUID().toString(),
             taskId = UUID.randomUUID().toString(),
+            userId = uid,
             title = title,
             scheduledTime = scheduled,
             deadline = deadline,
@@ -244,6 +263,8 @@ object ReminderManager {
     fun getScheduledCount(): Int = reminders.count { !it.isPast && it.status == "active" }
 
     private fun saveToPrefs(context: Context) {
+        val userId = resolveUserId(context)
+        if (userId <= 0) return
         try {
             val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val array = JSONArray()
@@ -263,47 +284,20 @@ object ReminderManager {
                 }
                 array.put(obj)
             }
-            prefs.edit().putString(KEY_REMINDERS_JSON, array.toString()).apply()
+            prefs.edit().putString(prefsKeyForUser(userId), array.toString()).apply()
 
             // Sync with backend
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    val body = JSONObject().apply {
-                        put("user_id", UserSession.currentUser?.id ?: 1)
-                        put("reminders", array)
-                    }
-                    ApiClient.postJson("reminders/sync_reminders.php", body)
-                } catch (_: Exception) {}
+            if (array.length() > 0) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val body = JSONObject().apply {
+                            put("user_id", userId)
+                            put("reminders", array)
+                        }
+                        ApiClient.postJson("reminders/sync_reminders.php", body)
+                    } catch (_: Exception) {}
+                }
             }
         } catch (_: Exception) {}
-    }
-
-    private fun createStarterReminders(): List<ReminderItemModel> {
-        return listOf(
-            ReminderItemModel(
-                id = "rem_init_1",
-                taskId = "task_init_1",
-                title = "Submit project proposal",
-                scheduledTime = "19 Oct 2026 • 9:00 AM",
-                deadline = "20 Oct 2026 • 5:00 PM",
-                initialEnabled = true,
-                status = "active",
-                isPast = false,
-                sourceDocument = "Innovation Week 2026",
-                timingPreset = "1 day before (9:00 AM)"
-            ),
-            ReminderItemModel(
-                id = "rem_init_2",
-                taskId = "task_init_2",
-                title = "Attend team briefing",
-                scheduledTime = "21 Oct 2026 • 9:00 AM",
-                deadline = "22 Oct 2026 • 10:00 AM",
-                initialEnabled = true,
-                status = "active",
-                isPast = false,
-                sourceDocument = "Innovation Week 2026",
-                timingPreset = "1 day before (9:00 AM)"
-            )
-        )
     }
 }

@@ -5,23 +5,36 @@ import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
 object TaskManager {
     private const val PREF_NAME = "notice2action_tasks_pref"
-    private const val KEY_TASKS_JSON = "saved_tasks_json"
+    private const val KEY_TASKS_PREFIX = "saved_tasks_json_"
 
     val tasks = mutableStateListOf<ActionTask>()
-    private var isInitialized = false
+    private var initializedForUserId: Int = -1
 
-    fun init(context: Context) {
-        if (isInitialized && tasks.isNotEmpty()) return
-        isInitialized = true
+    private fun resolveUserId(context: Context): Int {
+        return UserSession.currentUser?.id ?: SessionManager.getSavedUser(context)?.id ?: 0
+    }
+
+    private fun prefsKeyForUser(userId: Int): String = "$KEY_TASKS_PREFIX$userId"
+
+    fun init(context: Context, forceReload: Boolean = false) {
+        val userId = resolveUserId(context)
+        if (userId <= 0) {
+            tasks.clear()
+            initializedForUserId = -1
+            return
+        }
+        if (!forceReload && initializedForUserId == userId) return
+        initializedForUserId = userId
 
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        val jsonStr = prefs.getString(KEY_TASKS_JSON, null)
+        val jsonStr = prefs.getString(prefsKeyForUser(userId), null)
 
         tasks.clear()
 
@@ -30,21 +43,28 @@ object TaskManager {
                 val array = JSONArray(jsonStr)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
-                    tasks.add(parseTaskFromJson(obj))
+                    val parsed = parseTaskFromJson(obj)
+                    if (parsed.id != "task_init_1" && parsed.id != "task_init_2") {
+                        tasks.add(parsed)
+                    }
                 }
             } catch (_: Exception) {}
         }
 
-        if (tasks.isEmpty()) {
-            // Seed starter tasks
-            tasks.addAll(createStarterTasks())
-            saveToPrefs(context)
-        }
-
+        // Do NOT seed starter tasks; tasks stay empty until a document or custom task is added
         syncWithBackend(context)
     }
 
+    fun clearSessionData() {
+        tasks.clear()
+        initializedForUserId = -1
+    }
+
     fun addTask(context: Context, task: ActionTask, documentTitle: String = "Notice Document") {
+        val userId = resolveUserId(context)
+        if (userId > 0) {
+            initializedForUserId = userId
+        }
         val existingIndex = tasks.indexOfFirst { it.id == task.id || it.title.equals(task.title, ignoreCase = true) }
         val enrichedTask = if (task.documentTitle.isBlank()) task.copy(documentTitle = documentTitle) else task
 
@@ -60,23 +80,25 @@ object TaskManager {
         ReminderManager.addFromActionTask(enrichedTask, documentTitle, context = context)
 
         // Asynchronously save to backend
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val body = JSONObject().apply {
-                    put("id", enrichedTask.id)
-                    put("user_id", UserSession.currentUser?.id ?: 1)
-                    put("title", enrichedTask.title)
-                    put("description", enrichedTask.description)
-                    put("dateTime", enrichedTask.dateTime)
-                    put("priority", enrichedTask.priorityText)
-                    put("status", if (enrichedTask.isCompleted) "completed" else "pending")
-                    put("category", enrichedTask.category)
-                    val checklistArr = JSONArray()
-                    enrichedTask.checklistItems.forEach { checklistArr.put(it) }
-                    put("checklist", checklistArr)
-                }
-                ApiClient.postJson("tasks/save_task.php", body)
-            } catch (_: Exception) {}
+        if (userId > 0) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val body = JSONObject().apply {
+                        put("id", enrichedTask.id)
+                        put("user_id", userId)
+                        put("title", enrichedTask.title)
+                        put("description", enrichedTask.description)
+                        put("dateTime", enrichedTask.dateTime)
+                        put("priority", enrichedTask.priorityText)
+                        put("status", if (enrichedTask.isCompleted) "completed" else "pending")
+                        put("category", enrichedTask.category)
+                        val checklistArr = JSONArray()
+                        enrichedTask.checklistItems.forEach { checklistArr.put(it) }
+                        put("checklist", checklistArr)
+                    }
+                    ApiClient.postJson("tasks/save_task.php", body)
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -134,12 +156,14 @@ object TaskManager {
 
     fun getProgressForDocument(docTitle: String): Pair<Int, Int> {
         val docTasks = tasks.filter { it.documentTitle.equals(docTitle, ignoreCase = true) }
-        val total = if (docTasks.isNotEmpty()) docTasks.size else 1
+        val total = docTasks.size
         val completed = docTasks.count { it.isCompleted }
         return Pair(completed, total)
     }
 
     private fun saveToPrefs(context: Context) {
+        val userId = resolveUserId(context)
+        if (userId <= 0) return
         try {
             val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val array = JSONArray()
@@ -166,7 +190,7 @@ object TaskManager {
                 }
                 array.put(obj)
             }
-            prefs.edit().putString(KEY_TASKS_JSON, array.toString()).apply()
+            prefs.edit().putString(prefsKeyForUser(userId), array.toString()).apply()
         } catch (_: Exception) {}
     }
 
@@ -179,6 +203,8 @@ object TaskManager {
             }
         }
 
+        val statusRaw = obj.optString("status", "")
+        val isComp = obj.optBoolean("isCompleted", statusRaw.equals("completed", ignoreCase = true))
         return ActionTask(
             id = obj.optString("id", UUID.randomUUID().toString()),
             title = obj.optString("title", ""),
@@ -187,75 +213,47 @@ object TaskManager {
             dateNum = obj.optString("dateNum", "20"),
             dateMonth = obj.optString("dateMonth", "NOV"),
             daysLeft = obj.optString("daysLeft", "Due Soon"),
-            priorityText = obj.optString("priorityText", "High"),
-            statusText = obj.optString("statusText", "Verified date"),
+            priorityText = obj.optString("priorityText", obj.optString("priority", "High")),
+            statusText = obj.optString("statusText", if (isComp) "Completed" else "Pending"),
             quote = obj.optString("quote", ""),
             category = obj.optString("category", "Academic"),
             isConfirmed = obj.optBoolean("isConfirmed", true),
-            isCompleted = obj.optBoolean("isCompleted", false),
-            reminderTime = obj.optString("reminderTime", "19 Oct 2026 • 9:00 AM"),
+            isCompleted = isComp,
+            reminderTime = obj.optString("reminderTime", "9:00 AM"),
             checklistItems = clList,
             documentTitle = obj.optString("documentTitle", "Notice Document")
         )
     }
 
     fun syncWithBackend(context: Context) {
-        val userId = UserSession.currentUser?.id ?: 1
+        val userId = resolveUserId(context)
+        if (userId <= 0) return
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val (_, json) = ApiClient.get("tasks/fetch_tasks.php?user_id=$userId")
                 if (json.optBoolean("success", false)) {
                     val arr = json.optJSONArray("tasks")
+                    val fetched = mutableListOf<ActionTask>()
                     if (arr != null && arr.length() > 0) {
                         for (i in 0 until arr.length()) {
-                            val tObj = arr.getJSONObject(i)
-                            val tid = tObj.optString("id", "")
-                            if (tasks.none { it.id == tid }) {
-                                val parsed = parseTaskFromJson(tObj)
+                            fetched.add(parseTaskFromJson(arr.getJSONObject(i)))
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (resolveUserId(context) != userId) return@withContext
+                        var addedAny = false
+                        for (parsed in fetched) {
+                            if (tasks.none { it.id == parsed.id }) {
                                 tasks.add(parsed)
+                                addedAny = true
                             }
                         }
-                        saveToPrefs(context)
+                        if (addedAny) {
+                            saveToPrefs(context)
+                        }
                     }
                 }
             } catch (_: Exception) {}
         }
-    }
-
-    private fun createStarterTasks(): List<ActionTask> {
-        return listOf(
-            ActionTask(
-                id = "task_init_1",
-                title = "Submit project proposal",
-                description = "Upload abstract and team details to the student portal.",
-                dateTime = "20 Oct 2026 • 5:00 PM",
-                dateNum = "20",
-                dateMonth = "OCT",
-                daysLeft = "Due Soon",
-                priorityText = "High",
-                statusText = "Verified date",
-                quote = "\"Submit your project proposal by 20 October, 5:00 PM...\" • p.1",
-                category = "Academic",
-                isCompleted = false,
-                documentTitle = "Innovation Week 2026",
-                checklistItems = listOf("Form team with 3 peers", "Draft project abstract", "Submit before 5:00 PM")
-            ),
-            ActionTask(
-                id = "task_init_2",
-                title = "Attend team briefing",
-                description = "Meet the project team at Innovation Lab B.",
-                dateTime = "22 Oct 2026 • 10:00 AM",
-                dateNum = "22",
-                dateMonth = "OCT",
-                daysLeft = "In 2 days",
-                priorityText = "Medium",
-                statusText = "Verified date",
-                quote = "\"Attend the briefing on 22 October, 10:00 AM...\" • p.1",
-                category = "Meeting",
-                isCompleted = false,
-                documentTitle = "Innovation Week 2026",
-                checklistItems = listOf("Bring student ID card", "Prepare notebook")
-            )
-        )
     }
 }

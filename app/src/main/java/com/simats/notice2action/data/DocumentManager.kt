@@ -5,23 +5,36 @@ import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
 object DocumentManager {
     private const val PREF_NAME = "notice2action_docs_pref"
-    private const val KEY_DOCS_JSON = "saved_documents_json"
+    private const val KEY_DOCS_PREFIX = "saved_documents_json_"
 
     val documents = mutableStateListOf<NoticeAnalysisResult>()
-    private var isInitialized = false
+    private var initializedForUserId: Int = -1
 
-    fun init(context: Context) {
-        if (isInitialized && documents.isNotEmpty()) return
-        isInitialized = true
+    private fun resolveUserId(context: Context): Int {
+        return UserSession.currentUser?.id ?: SessionManager.getSavedUser(context)?.id ?: 0
+    }
+
+    private fun prefsKeyForUser(userId: Int): String = "$KEY_DOCS_PREFIX$userId"
+
+    fun init(context: Context, forceReload: Boolean = false) {
+        val userId = resolveUserId(context)
+        if (userId <= 0) {
+            documents.clear()
+            initializedForUserId = -1
+            return
+        }
+        if (!forceReload && initializedForUserId == userId) return
+        initializedForUserId = userId
 
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        val jsonStr = prefs.getString(KEY_DOCS_JSON, null)
+        val jsonStr = prefs.getString(prefsKeyForUser(userId), null)
 
         documents.clear()
 
@@ -30,23 +43,29 @@ object DocumentManager {
                 val array = JSONArray(jsonStr)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
-                    documents.add(parseDocFromJson(obj))
+                    val parsed = parseDocFromJson(obj)
+                    // Exclude legacy auto-seeded starter notice if previously persisted
+                    if (!(parsed.documentTitle == "Innovation Week 2026" && parsed.referenceNumber == "REF-2026-IW04")) {
+                        documents.add(parsed)
+                    }
                 }
             } catch (_: Exception) {}
         }
 
-        // If no saved documents, create default starter documents for instant demonstration
-        if (documents.isEmpty()) {
-            val starterDoc = createStarterNotice()
-            documents.add(starterDoc)
-            saveToPrefs(context)
-        }
-
-        // Background sync with backend
+        // Do NOT seed any sample/starter documents; Recent Documents stays empty until user inserts one
         syncWithBackend(context)
     }
 
+    fun clearSessionData() {
+        documents.clear()
+        initializedForUserId = -1
+    }
+
     fun addDocument(context: Context, result: NoticeAnalysisResult) {
+        val userId = resolveUserId(context)
+        if (userId > 0) {
+            initializedForUserId = userId
+        }
         val existingIndex = documents.indexOfFirst { it.documentTitle.equals(result.documentTitle, ignoreCase = true) }
         if (existingIndex != -1) {
             documents[existingIndex] = result
@@ -57,33 +76,36 @@ object DocumentManager {
         saveToPrefs(context)
 
         // Asynchronously save to backend database
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val body = JSONObject().apply {
-                    put("user_id", UserSession.currentUser?.id ?: 1)
-                    put("document_title", result.documentTitle)
-                    put("category", result.category)
-                    put("simple_explanation", result.simpleExplanation)
-                    put("key_summary", result.keySummary)
-                    put("primary_deadline", result.primaryDeadline)
-                    put("days_remaining", result.daysRemaining)
-                    put("issuing_authority", result.issuingAuthority)
-                    put("raw_ocr_text", result.rawOcrText)
-                    val actionsArr = JSONArray()
-                    result.actions.forEach { a ->
-                        actionsArr.put(JSONObject().apply {
-                            put("id", a.id)
-                            put("title", a.title)
-                            put("description", a.description)
-                            put("dateTime", a.dateTime)
-                            put("priorityText", a.priorityText)
-                        })
+        if (userId > 0) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val body = JSONObject().apply {
+                        put("user_id", userId)
+                        put("document_title", result.documentTitle)
+                        put("category", result.category)
+                        put("simple_explanation", result.simpleExplanation)
+                        put("key_summary", result.keySummary)
+                        put("primary_deadline", result.primaryDeadline)
+                        put("days_remaining", result.daysRemaining)
+                        put("issuing_authority", result.issuingAuthority)
+                        put("raw_ocr_text", result.rawOcrText)
+                        put("expiry_date", result.expiryDate)
+                        val actionsArr = JSONArray()
+                        result.actions.forEach { a ->
+                            actionsArr.put(JSONObject().apply {
+                                put("id", a.id)
+                                put("title", a.title)
+                                put("description", a.description)
+                                put("dateTime", a.dateTime)
+                                put("priorityText", a.priorityText)
+                            })
+                        }
+                        put("actions", actionsArr)
+                        put("is_locked", DocumentAnalysisSession.isDocumentLocked)
                     }
-                    put("actions", actionsArr)
-                    put("is_locked", DocumentAnalysisSession.isDocumentLocked)
-                }
-                ApiClient.postJson("documents/save_document.php", body)
-            } catch (_: Exception) {}
+                    ApiClient.postJson("documents/save_document.php", body)
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -92,10 +114,24 @@ object DocumentManager {
         if (doc != null) {
             documents.remove(doc)
             saveToPrefs(context)
+            val userId = resolveUserId(context)
+            if (userId > 0) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val body = JSONObject().apply {
+                            put("user_id", userId)
+                            put("document_title", title)
+                        }
+                        ApiClient.postJson("documents/delete_document.php", body)
+                    } catch (_: Exception) {}
+                }
+            }
         }
     }
 
     private fun saveToPrefs(context: Context) {
+        val userId = resolveUserId(context)
+        if (userId <= 0) return
         try {
             val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val array = JSONArray()
@@ -112,6 +148,7 @@ object DocumentManager {
                     put("referenceNumber", doc.referenceNumber)
                     put("rawOcrText", doc.rawOcrText)
                     put("tamilExplanation", doc.tamilExplanation)
+                    put("expiryDate", doc.expiryDate)
 
                     val actionsArr = JSONArray()
                     doc.actions.forEach { act ->
@@ -135,7 +172,7 @@ object DocumentManager {
                 }
                 array.put(obj)
             }
-            prefs.edit().putString(KEY_DOCS_JSON, array.toString()).apply()
+            prefs.edit().putString(prefsKeyForUser(userId), array.toString()).apply()
         } catch (_: Exception) {}
     }
 
@@ -177,100 +214,72 @@ object DocumentManager {
             referenceNumber = obj.optString("referenceNumber", "REF-2026"),
             rawOcrText = obj.optString("rawOcrText", ""),
             actions = actionsList,
-            tamilExplanation = obj.optString("tamilExplanation", "")
+            tamilExplanation = obj.optString("tamilExplanation", ""),
+            expiryDate = obj.optString("expiryDate", "")
         )
     }
 
     fun syncWithBackend(context: Context) {
-        val userId = UserSession.currentUser?.id ?: 1
+        val userId = resolveUserId(context)
+        if (userId <= 0) return
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val (_, json) = ApiClient.get("documents/fetch_documents.php?user_id=$userId")
                 if (json.optBoolean("success", false)) {
                     val docsArr = json.optJSONArray("documents")
+                    val fetched = mutableListOf<NoticeAnalysisResult>()
                     if (docsArr != null && docsArr.length() > 0) {
                         for (i in 0 until docsArr.length()) {
                             val d = docsArr.getJSONObject(i)
                             val title = d.optString("document_title", "")
-                            if (documents.none { it.documentTitle.equals(title, ignoreCase = true) }) {
-                                val actions = mutableListOf<ActionTask>()
-                                val actJson = d.optJSONArray("actions")
-                                if (actJson != null) {
-                                    for (k in 0 until actJson.length()) {
-                                        val item = actJson.getJSONObject(k)
-                                        actions.add(
-                                            ActionTask(
-                                                title = item.optString("title", "Action Item"),
-                                                description = item.optString("description", ""),
-                                                dateTime = item.optString("dateTime", "20 Oct 2026 • 5:00 PM"),
-                                                priorityText = item.optString("priorityText", "High")
-                                            )
+                            if (title.isBlank()) continue
+                            val actions = mutableListOf<ActionTask>()
+                            val actJson = d.optJSONArray("actions")
+                            if (actJson != null) {
+                                for (k in 0 until actJson.length()) {
+                                    val item = actJson.getJSONObject(k)
+                                    actions.add(
+                                        ActionTask(
+                                            id = item.optString("id", UUID.randomUUID().toString()),
+                                            title = item.optString("title", "Action Item"),
+                                            description = item.optString("description", ""),
+                                            dateTime = item.optString("dateTime", "Upcoming"),
+                                            priorityText = item.optString("priorityText", "High")
                                         )
-                                    }
+                                    )
                                 }
-                                val res = NoticeAnalysisResult(
+                            }
+                            fetched.add(
+                                NoticeAnalysisResult(
                                     documentTitle = title,
                                     category = d.optString("category", "Academic"),
                                     simpleExplanation = d.optString("simple_explanation", ""),
                                     keySummary = d.optString("key_summary", ""),
-                                    primaryDeadline = d.optString("primary_deadline", "20 Oct 2026"),
+                                    primaryDeadline = d.optString("primary_deadline", "Upcoming"),
                                     daysRemaining = d.optString("days_remaining", "Due Soon"),
-                                    issuingAuthority = d.optString("issuing_authority", "College Administration"),
-                                    referenceNumber = "REF-2026-09",
+                                    issuingAuthority = d.optString("issuing_authority", "Institution Authority"),
+                                    referenceNumber = "REF-2026",
                                     rawOcrText = d.optString("raw_ocr_text", ""),
                                     actions = actions
                                 )
+                            )
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (resolveUserId(context) != userId) return@withContext
+                        var addedAny = false
+                        for (res in fetched) {
+                            if (documents.none { it.documentTitle.equals(res.documentTitle, ignoreCase = true) }) {
                                 documents.add(res)
+                                addedAny = true
                             }
                         }
-                        saveToPrefs(context)
+                        if (addedAny) {
+                            saveToPrefs(context)
+                        }
                     }
                 }
             } catch (_: Exception) {}
         }
-    }
-
-    private fun createStarterNotice(): NoticeAnalysisResult {
-        val actions = listOf(
-            ActionTask(
-                title = "Submit project proposal",
-                description = "Upload abstract and team details to the student portal.",
-                dateTime = "20 Oct 2026 • 5:00 PM",
-                dateNum = "20",
-                dateMonth = "OCT",
-                daysLeft = "Due Soon",
-                priorityText = "High",
-                statusText = "Verified date",
-                quote = "\"Submit your project proposal by 20 October, 5:00 PM...\" • p.1",
-                category = "Academic"
-            ),
-            ActionTask(
-                title = "Attend team briefing",
-                description = "Meet the project team at Innovation Lab B.",
-                dateTime = "22 Oct 2026 • 10:00 AM",
-                dateNum = "22",
-                dateMonth = "OCT",
-                daysLeft = "In 2 days",
-                priorityText = "Medium",
-                statusText = "Verified date",
-                quote = "\"Attend the briefing on 22 October, 10:00 AM...\" • p.1",
-                category = "Meeting"
-            )
-        )
-
-        return NoticeAnalysisResult(
-            documentTitle = "Innovation Week 2026",
-            category = "Academic",
-            categoryColorHex = 0xFF2563EB,
-            simpleExplanation = "Innovation Week submission guidelines for student project proposals and lab briefings.",
-            keySummary = "Official schedule outlining project proposal submission deadlines and compulsory briefing sessions.",
-            primaryDeadline = "20 Oct 2026 • 5:00 PM",
-            daysRemaining = "Due Soon",
-            issuingAuthority = "Northbridge College • Dept of Engineering",
-            referenceNumber = "REF-2026-IW04",
-            rawOcrText = "Northbridge College Innovation Week 2026. Submit project proposal by 20 October, 5:00 PM. Team briefing on 22 October 10:00 AM at Innovation Lab B.",
-            actions = actions,
-            tamilExplanation = "இன்னோவேஷன் வாரம் 2026 திட்ட முன்மொழிவு சமர்ப்பிக்கும் வழிகாட்டுதல்கள்."
-        )
     }
 }
