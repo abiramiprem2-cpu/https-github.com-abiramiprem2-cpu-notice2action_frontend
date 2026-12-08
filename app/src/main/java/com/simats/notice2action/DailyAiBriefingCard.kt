@@ -51,7 +51,8 @@ fun DailyAiBriefingCard(
                 "All tasks are up to date! You have resolved all items across your $totalDocs active notices. Great job maintaining your streak!"
             }
             highPriorityTask != null -> {
-                "You have ${pendingTasks.size} pending action${if (pendingTasks.size > 1) "s" else ""}. Priority focus: '${highPriorityTask.title}' (Due ${highPriorityTask.dateTime}). Complete it today to protect your on-time score."
+                val dueSuffix = if (highPriorityTask.dateTime.isNotBlank()) " (Due ${highPriorityTask.dateTime})" else ""
+                "You have ${pendingTasks.size} pending action${if (pendingTasks.size > 1) "s" else ""}. Priority focus: '${highPriorityTask.title}'$dueSuffix. Complete it today to protect your on-time score."
             }
             totalDocs > 0 -> {
                 "You have $totalDocs indexed notices with ${pendingTasks.size} pending steps. Everything is within safe deadlines."

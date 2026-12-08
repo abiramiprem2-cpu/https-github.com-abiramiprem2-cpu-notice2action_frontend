@@ -114,6 +114,7 @@ import com.simats.notice2action.data.IntentUtils
 import com.simats.notice2action.data.NoticeAiAssistant
 import com.simats.notice2action.data.UserSession
 import com.simats.notice2action.data.SessionManager
+import com.simats.notice2action.ui.theme.AppThemeManager
 import android.content.ClipData
 import android.content.ClipboardManager
 
@@ -827,6 +828,7 @@ fun UploadDocumentScreen(
             isUploading = true
             uploadProgress = 0.25f
 
+            DocumentAnalysisSession.reset()
             ActiveDocumentSession.setDocument(
                 uri = uri,
                 bitmap = bmp,
@@ -922,15 +924,34 @@ fun UploadDocumentScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Options",
-                            tint = Color(0xFF64748B)
-                        )
+                    Box {
+                        var showMenu by remember { mutableStateOf(false) }
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Options",
+                                tint = Color(0xFF64748B)
+                            )
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Scan with Camera") },
+                                onClick = {
+                                    showMenu = false
+                                    onScanClicked()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Go Back") },
+                                onClick = {
+                                    showMenu = false
+                                    onBackClicked()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -1451,15 +1472,27 @@ fun DocumentPreviewScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Options",
-                            tint = Color(0xFF64748B)
-                        )
+                    Box {
+                        var showPreviewMenu by remember { mutableStateOf(false) }
+                        IconButton(
+                            onClick = { showPreviewMenu = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Options",
+                                tint = Color(0xFF64748B)
+                            )
+                        }
+                        DropdownMenu(expanded = showPreviewMenu, onDismissRequest = { showPreviewMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Change File") },
+                                onClick = {
+                                    showPreviewMenu = false
+                                    onBackClicked()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -1950,15 +1983,34 @@ fun NoticeDetailsScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = { },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Options",
-                            tint = Color(0xFF64748B)
-                        )
+                    Box {
+                        var showDetailsMenu by remember { mutableStateOf(false) }
+                        IconButton(
+                            onClick = { showDetailsMenu = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Options",
+                                tint = Color(0xFF64748B)
+                            )
+                        }
+                        DropdownMenu(expanded = showDetailsMenu, onDismissRequest = { showDetailsMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Share Summary") },
+                                onClick = {
+                                    showDetailsMenu = false
+                                    IntentUtils.shareNotice(context, analysis)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Proceed to Actions") },
+                                onClick = {
+                                    showDetailsMenu = false
+                                    onGenerateActions()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -2297,11 +2349,13 @@ fun NoticeDetailsScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isChecked) Color(0xFF0F172A) else Color(0xFF64748B)
                                             )
-                                            Text(
-                                                text = action.dateTime,
-                                                fontSize = 11.sp,
-                                                color = Color(0xFF64748B)
-                                            )
+                                            if (action.dateTime.isNotBlank()) {
+                                                Text(
+                                                    text = action.dateTime,
+                                                    fontSize = 11.sp,
+                                                    color = Color(0xFF64748B)
+                                                )
+                                            }
                                         }
 
                                         Surface(
@@ -2381,14 +2435,18 @@ fun NoticeDetailsScreen(
                                             border = BorderStroke(1.dp, if (isReminderActive) Color(0xFF93C5FD) else Color(0xFFCBD5E1)),
                                             modifier = Modifier.clickable {
                                                 if (isReminderActive) {
-                                                    val existing = ReminderManager.reminders.find { it.title.equals(action.title, true) }
+                                                    val existing = ReminderManager.reminders.find {
+                                                        it.title.equals(action.title, true) &&
+                                                            it.sourceDocument.equals(analysis.documentTitle, true)
+                                                    } ?: ReminderManager.reminders.find { it.title.equals(action.title, true) }
                                                     if (existing != null) ReminderManager.toggleReminder(existing.id, context)
                                                     isReminderActive = false
                                                     Toast.makeText(context, "Reminder paused for this task", Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     ReminderManager.addFromActionTask(action, analysis.documentTitle, "1 day before (9:00 AM)", context = context)
                                                     isReminderActive = true
-                                                    Toast.makeText(context, "⏰ Smart Reminder set: 1 day before (${action.dateTime})", Toast.LENGTH_SHORT).show()
+                                                    val deadlineNote = action.dateTime.ifBlank { "Follow-up tomorrow 9:00 AM" }
+                                                    Toast.makeText(context, "⏰ Smart Reminder set ($deadlineNote)", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         ) {
@@ -2421,8 +2479,9 @@ fun NoticeDetailsScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // ==============================================================
-                // CARD 3: BY WHEN SHOULD I DO IT? (Deadlines & Timeline)
+                // CARD 3: BY WHEN SHOULD I DO IT? (Only shown when deadline exists in file)
                 // ==============================================================
+                if (analysis.primaryDeadline.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2468,17 +2527,19 @@ fun NoticeDetailsScreen(
                                 }
                             }
 
-                            Surface(
-                                color = Color(0xFFFEE2E2),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = analysis.daysRemaining,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFDC2626),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
+                            if (analysis.daysRemaining.isNotBlank()) {
+                                Surface(
+                                    color = Color(0xFFFEE2E2),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = analysis.daysRemaining,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDC2626),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -2527,9 +2588,10 @@ fun NoticeDetailsScreen(
                         }
 
                         // Milestone Sub-deadlines if multiple actions exist
-                        if (analysis.actions.size > 1) {
+                        val datedActions = analysis.actions.filter { it.dateTime.isNotBlank() }
+                        if (datedActions.size > 1) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            analysis.actions.forEachIndexed { i, action ->
+                            datedActions.forEach { action ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2564,6 +2626,7 @@ fun NoticeDetailsScreen(
                             }
                         }
                     }
+                }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -2851,7 +2914,7 @@ fun MyDocumentsScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -2869,7 +2932,7 @@ fun MyDocumentsScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = Color(0xFF334155),
+                        tint = AppThemeManager.textColor,
                         modifier = Modifier
                             .clickable { onBackClicked() }
                             .padding(end = 12.dp)
@@ -2878,7 +2941,7 @@ fun MyDocumentsScreen(
                         text = "My Documents",
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1E293B)
+                        color = AppThemeManager.textColor
                     )
                 }
 
@@ -2901,10 +2964,10 @@ fun MyDocumentsScreen(
             // Search Bar
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.White,
+                color = AppThemeManager.cardColor,
                 shape = RoundedCornerShape(12.dp),
                 shadowElevation = 1.dp,
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                border = BorderStroke(1.dp, AppThemeManager.borderColor)
             ) {
                 Row(
                     modifier = Modifier
@@ -2912,16 +2975,17 @@ fun MyDocumentsScreen(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Search, contentDescription = "Search", tint = AppThemeManager.subTextColor, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(10.dp))
                     androidx.compose.foundation.text.BasicTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
+                        textStyle = TextStyle(color = AppThemeManager.textColor, fontSize = 13.sp),
                         decorationBox = { inner ->
                             if (searchQuery.isEmpty()) {
-                                Text("Search notice by title, department, keyword...", fontSize = 13.sp, color = Color(0xFF94A3B8))
+                                Text("Search notice by title, department, keyword...", fontSize = 13.sp, color = AppThemeManager.subTextColor)
                             }
                             inner()
                         }
@@ -2930,7 +2994,7 @@ fun MyDocumentsScreen(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Clear",
-                            tint = Color(0xFF94A3B8),
+                            tint = AppThemeManager.subTextColor,
                             modifier = Modifier
                                 .size(16.dp)
                                 .clickable { searchQuery = "" }
@@ -2951,15 +3015,15 @@ fun MyDocumentsScreen(
                     val isSelected = selectedCategory == cat
                     Surface(
                         modifier = Modifier.clickable { selectedCategory = cat },
-                        color = if (isSelected) Color(0xFF2563EB) else Color.White,
+                        color = if (isSelected) Color(0xFF2563EB) else AppThemeManager.cardColor,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, if (isSelected) Color(0xFF2563EB) else Color(0xFFE2E8F0))
+                        border = BorderStroke(1.dp, if (isSelected) Color(0xFF2563EB) else AppThemeManager.borderColor)
                     ) {
                         Text(
                             text = cat,
                             fontSize = 11.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else Color(0xFF475569),
+                            color = if (isSelected) Color.White else AppThemeManager.subTextColor,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -3115,10 +3179,10 @@ fun NoticeDocumentCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        color = Color.White,
+        color = AppThemeManager.cardColor,
         shape = RoundedCornerShape(16.dp),
         shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+        border = BorderStroke(1.dp, AppThemeManager.borderColor)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -3130,7 +3194,7 @@ fun NoticeDocumentCard(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .background(Color(0xFFEEF2FF), RoundedCornerShape(12.dp)),
+                            .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(text = "📄", fontSize = 20.sp)
@@ -3141,7 +3205,7 @@ fun NoticeDocumentCard(
                             text = doc.documentTitle,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A),
+                            color = AppThemeManager.textColor,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
@@ -3149,7 +3213,7 @@ fun NoticeDocumentCard(
                         Text(
                             text = "🏛 " + doc.issuingAuthority,
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B),
+                            color = AppThemeManager.subTextColor,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
@@ -3183,33 +3247,36 @@ fun NoticeDocumentCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Primary Deadline Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFFF8FAFC), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Deadline: ${doc.primaryDeadline}",
-                        fontSize = 11.sp,
-                        color = Color(0xFF1E293B),
-                        fontWeight = FontWeight.Medium
-                    )
+            // Primary Deadline Row (only shown when deadline exists in file)
+            if (doc.primaryDeadline.isNotBlank()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(AppThemeManager.subtleSurfaceColor, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Deadline: ${doc.primaryDeadline}",
+                            fontSize = 11.sp,
+                            color = Color(0xFF1E293B),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (doc.daysRemaining.isNotBlank()) {
+                        Text(
+                            text = doc.daysRemaining,
+                            fontSize = 11.sp,
+                            color = Color(0xFFDC2626),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
-                Text(
-                    text = doc.daysRemaining,
-                    fontSize = 11.sp,
-                    color = Color(0xFFDC2626),
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -3321,7 +3388,7 @@ fun DocumentCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        color = Color.White,
+        color = AppThemeManager.cardColor,
         shape = RoundedCornerShape(16.dp),
         shadowElevation = 2.dp
     ) {
@@ -3335,7 +3402,7 @@ fun DocumentCard(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .background(Color(0xFFEFF6FF), RoundedCornerShape(10.dp)),
+                            .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(text = icon, fontSize = 20.sp)
@@ -3346,13 +3413,13 @@ fun DocumentCard(
                             text = title,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B)
+                            color = AppThemeManager.textColor
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = details,
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B)
+                            color = AppThemeManager.subTextColor
                         )
                     }
                 }
@@ -3395,6 +3462,7 @@ fun DocumentDetailsScreen(
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf(false) }
     var showResetOtpDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
     var showTamilExplanation by remember { mutableStateOf(false) }
     var userQuestion by remember { mutableStateOf("") }
     var aiAnswer by remember { mutableStateOf<String?>(null) }
@@ -3403,7 +3471,7 @@ fun DocumentDetailsScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -3428,29 +3496,61 @@ fun DocumentDetailsScreen(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .background(Color(0xFFEEF2FF), CircleShape)
+                                .background(AppThemeManager.accentSurfaceColor, CircleShape)
                                 .clickable { onBackClicked() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color(0xFF2563EB), modifier = Modifier.size(20.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AppThemeManager.primaryColor, modifier = Modifier.size(20.dp))
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = "Notice Details",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = AppThemeManager.textColor
                         )
                     }
 
                     if (activeDoc != null) {
-                        IconButton(
-                            onClick = { IntentUtils.shareNotice(context, activeDoc) },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "Share", tint = Color(0xFF2563EB), modifier = Modifier.size(20.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { IntentUtils.shareNotice(context, activeDoc) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Share", tint = Color(0xFF2563EB), modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = { showDeleteDialog = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete document", tint = Color(0xFFEF4444), modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
+                }
+
+                if (showDeleteDialog && activeDoc != null) {
+                    AlertDialog(
+                        onDismissRequest = { showDeleteDialog = false },
+                        title = { Text("Delete Notice", fontWeight = FontWeight.Bold) },
+                        text = { Text("Delete \"${activeDoc.documentTitle}\"? It will be permanently removed from Recent Documents, My Documents, and associated tasks.") },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    DocumentManager.deleteDocument(context, activeDoc.documentTitle)
+                                    showDeleteDialog = false
+                                    onBackClicked()
+                                }
+                            ) {
+                                Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDeleteDialog = false }) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -3500,60 +3600,64 @@ fun DocumentDetailsScreen(
                         color = Color(0xFF0F172A)
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    // Primary Deadline Highlight Card (only shown when deadline exists in file)
+                    if (activeDoc.primaryDeadline.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                    // Primary Deadline Highlight Card
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFFFEF2F2),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Color(0xFFFECACA))
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Deadline: ${activeDoc.primaryDeadline}",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF991B1B)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .background(Color(0xFFDC2626), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Color(0xFFFEF2F2),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFECACA))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(text = activeDoc.daysRemaining, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Deadline: ${activeDoc.primaryDeadline}",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF991B1B)
+                                        )
+                                    }
+                                    if (activeDoc.daysRemaining.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .background(Color(0xFFDC2626), RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(text = activeDoc.daysRemaining, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        }
+                                    }
                                 }
-                            }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
-                            Button(
-                                onClick = {
-                                    IntentUtils.addToDeviceCalendar(
-                                        context,
-                                        activeDoc.documentTitle,
-                                        "Deadline: ${activeDoc.primaryDeadline}\nSummary: ${activeDoc.simpleExplanation}"
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(38.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Add Deadline to Google Calendar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Button(
+                                    onClick = {
+                                        IntentUtils.addToDeviceCalendar(
+                                            context,
+                                            activeDoc.documentTitle,
+                                            "Deadline: ${activeDoc.primaryDeadline}\nSummary: ${activeDoc.simpleExplanation}"
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(38.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Add Deadline to Google Calendar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
                                 }
                             }
                         }
@@ -3679,7 +3783,11 @@ fun DocumentDetailsScreen(
                                                 style = if (isCompleted) TextStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough) else TextStyle()
                                             )
                                             Text(
-                                                text = "Due: ${action.dateTime} • ${action.priorityText} priority",
+                                                text = if (action.dateTime.isNotBlank()) {
+                                                    "Due: ${action.dateTime} • ${action.priorityText} priority"
+                                                } else {
+                                                    "${action.priorityText} priority"
+                                                },
                                                 fontSize = 11.sp,
                                                 color = Color(0xFF64748B)
                                             )
@@ -3928,6 +4036,9 @@ fun DocumentDetailsScreen(
 fun ShareNoticeScreen(
     onBackClicked: () -> Unit
 ) {
+    val context = LocalContext.current
+    val activeDoc = DocumentAnalysisSession.activeResult
+    val docTitle = activeDoc?.documentTitle ?: "Notice Document"
     var shareFeedback by remember { mutableStateOf<String?>(null) }
 
     Surface(
@@ -3939,6 +4050,7 @@ fun ShareNoticeScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3961,7 +4073,7 @@ fun ShareNoticeScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = "Innovation Week 2026",
+                text = docTitle,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF0F172A)
@@ -3969,45 +4081,12 @@ fun ShareNoticeScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Select a group or share option below:",
+                text = "Choose a share option below:",
                 fontSize = 13.sp,
                 color = Color(0xFF64748B)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
-
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { shareFeedback = "Notice shared with College Students!" },
-                color = Color.White,
-                shape = RoundedCornerShape(14.dp),
-                shadowElevation = 2.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = "🎓", fontSize = 24.sp)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "College Students", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
-                        Text(text = "24 members • Innovation Week hub", fontSize = 11.sp, color = Color(0xFF64748B))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = "Share", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2563EB))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = Color(0xFF2563EB),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
 
             Surface(
                 modifier = Modifier

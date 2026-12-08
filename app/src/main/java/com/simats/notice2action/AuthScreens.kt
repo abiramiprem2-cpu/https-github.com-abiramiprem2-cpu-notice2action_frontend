@@ -577,7 +577,7 @@ fun OnboardingStep2Screen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Convert deadlines into actionable tasks with timely reminders, shared calendar sync, and group support.",
+                    text = "Convert deadlines into actionable tasks with timely reminders and calendar sync.",
                     fontSize = 14.sp,
                     color = Color(0xFF64748B),
                     lineHeight = 20.sp
@@ -888,7 +888,11 @@ fun CreateAccountScreen(
                 .padding(24.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1015,6 +1019,7 @@ fun CreateAccountScreen(
                         fontWeight = FontWeight.Medium
                     )
                 }
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
             Column {

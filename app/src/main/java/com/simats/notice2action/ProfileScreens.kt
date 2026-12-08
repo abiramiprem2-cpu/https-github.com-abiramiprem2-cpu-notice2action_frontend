@@ -45,6 +45,7 @@ import com.simats.notice2action.data.AuthRepository
 import com.simats.notice2action.data.DocumentAnalysisSession
 import com.simats.notice2action.data.LanguageManager
 import com.simats.notice2action.data.NotificationHelper
+import com.simats.notice2action.data.ReminderManager
 import com.simats.notice2action.data.SessionManager
 import com.simats.notice2action.data.User
 import com.simats.notice2action.data.UserSession
@@ -82,6 +83,7 @@ fun ProfileScreen(
     var userImagePath by remember { mutableStateOf(initialUser?.imagePath) }
 
     LaunchedEffect(Unit) {
+        ReminderManager.init(context)
         val targetId = initialUser?.id ?: SessionManager.getSavedUser(context)?.id
         targetId?.let { id ->
             val res = AuthRepository.fetchProfile(id)
@@ -98,7 +100,7 @@ fun ProfileScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = Color(0xFFF8FAFC),
+        containerColor = AppThemeManager.backgroundColor,
         bottomBar = {
             AppBottomBar(
                 currentTab = BottomNavTab.PROFILE,
@@ -126,7 +128,7 @@ fun ProfileScreen(
                     text = AppStrings.get("prof_title"),
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B)
+                    color = AppThemeManager.textColor
                 )
                 IconButton(
                     onClick = { onSettingsClicked() },
@@ -146,7 +148,7 @@ fun ProfileScreen(
             // Profile Card (Individual user profile with avatar picture)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color(0xFFEEF2FF),
+                color = AppThemeManager.accentSurfaceColor,
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -166,7 +168,7 @@ fun ProfileScreen(
                                 text = userName,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E293B),
+                                color = AppThemeManager.textColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -174,7 +176,7 @@ fun ProfileScreen(
                             Text(
                                 text = userEmail,
                                 fontSize = 12.sp,
-                                color = Color(0xFF64748B),
+                                color = AppThemeManager.subTextColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -186,8 +188,8 @@ fun ProfileScreen(
                     OutlinedButton(
                         onClick = { showEditProfileDialog = true },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = AppThemeManager.cardColor),
+                        border = BorderStroke(1.dp, AppThemeManager.borderColor),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -214,18 +216,24 @@ fun ProfileScreen(
             // Settings Section 1
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.White,
+                color = AppThemeManager.cardColor,
                 shape = RoundedCornerShape(16.dp),
                 shadowElevation = 2.dp
             ) {
                 Column {
+                    val activeReminderCount = ReminderManager.getActiveCount()
+                    val reminderSubtitle = when (activeReminderCount) {
+                        0 -> "No active reminders"
+                        1 -> "1 reminder enabled"
+                        else -> "$activeReminderCount reminders enabled"
+                    }
                     ProfileSettingsRow(
                         icon = Icons.Default.Notifications,
                         title = AppStrings.get("prof_notifications"),
-                        subtitle = AppStrings.get("prof_reminders_enabled"),
+                        subtitle = reminderSubtitle,
                         onClick = { onRemindersClicked() }
                     )
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                    HorizontalDivider(color = AppThemeManager.borderColor)
                     ProfileSettingsRow(
                         icon = Icons.Default.Language,
                         title = AppStrings.get("prof_language"),
@@ -240,7 +248,7 @@ fun ProfileScreen(
             // Settings Section 2
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.White,
+                color = AppThemeManager.cardColor,
                 shape = RoundedCornerShape(16.dp),
                 shadowElevation = 2.dp
             ) {
@@ -251,14 +259,14 @@ fun ProfileScreen(
                         subtitle = AppStrings.get("prof_account_settings_sub"),
                         onClick = { onSettingsClicked() }
                     )
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                    HorizontalDivider(color = AppThemeManager.borderColor)
                     ProfileSettingsRow(
                         icon = Icons.Default.Security,
                         title = AppStrings.get("prof_privacy_data"),
                         subtitle = AppStrings.get("prof_privacy_data_sub"),
                         onClick = { onSettingsClicked() }
                     )
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                    HorizontalDivider(color = AppThemeManager.borderColor)
                     ProfileSettingsRow(
                         icon = Icons.AutoMirrored.Filled.Help,
                         title = AppStrings.get("prof_help_support"),
@@ -277,7 +285,7 @@ fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { showLogoutDialog = true },
-                color = Color(0xFFFEF2F2),
+                color = if (AppThemeManager.isDark) Color(0xFF7F1D1D).copy(alpha = 0.25f) else Color(0xFFFEF2F2),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Box(
@@ -666,10 +674,10 @@ fun EditProfileDialog(
                 onClick = onDismiss,
                 enabled = !isSaving
             ) {
-                Text(text = AppStrings.get("edit_prof_cancel"), color = Color(0xFF64748B))
+                Text(text = AppStrings.get("edit_prof_cancel"), color = AppThemeManager.subTextColor)
             }
         },
-        containerColor = Color.White,
+        containerColor = AppThemeManager.cardColor,
         shape = RoundedCornerShape(20.dp)
     )
 }
@@ -743,6 +751,7 @@ fun SettingsAndPrivacyScreen(
     onLanguageClicked: () -> Unit = {},
     onDeleteAccountClicked: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var showDocSecurityDialog by remember { mutableStateOf(false) }
 
@@ -819,7 +828,7 @@ fun SettingsAndPrivacyScreen(
                                     RoundedCornerShape(6.dp)
                                 )
                                 .shadow(if (isSelected) 2.dp else 0.dp, RoundedCornerShape(6.dp))
-                                .clickable { AppThemeManager.selectedAppearance = mode }
+                                .clickable { AppThemeManager.setAppearance(context, mode) }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -860,7 +869,28 @@ fun SettingsAndPrivacyScreen(
                         ProfileSettingsRow(
                             icon = Icons.Default.Archive,
                             title = AppStrings.get("settings_data_export"),
-                            subtitle = AppStrings.get("settings_data_export_sub")
+                            subtitle = AppStrings.get("settings_data_export_sub"),
+                            onClick = {
+                                val docsCount = com.simats.notice2action.data.DocumentManager.documents.size
+                                val tasksCount = com.simats.notice2action.data.TaskManager.tasks.size
+                                val remCount = com.simats.notice2action.data.ReminderManager.reminders.size
+                                val exportText = buildString {
+                                    appendLine("Notice2Action Workspace Export")
+                                    appendLine("Documents: $docsCount | Tasks: $tasksCount | Reminders: $remCount")
+                                    appendLine()
+                                    com.simats.notice2action.data.DocumentManager.documents.forEachIndexed { idx, d ->
+                                        appendLine("${idx + 1}. ${d.documentTitle} (${d.category})")
+                                        if (d.primaryDeadline.isNotBlank()) appendLine("   Deadline: ${d.primaryDeadline}")
+                                        if (d.simpleExplanation.isNotBlank()) appendLine("   Summary: ${d.simpleExplanation}")
+                                    }
+                                }
+                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Notice2Action Data Export")
+                                    putExtra(android.content.Intent.EXTRA_TEXT, exportText)
+                                }
+                                context.startActivity(android.content.Intent.createChooser(sendIntent, "Export Workspace Data"))
+                            }
                         )
                     }
                 }
@@ -1676,7 +1706,7 @@ fun LanguageSettingsScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -1703,20 +1733,20 @@ fun LanguageSettingsScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = AppStrings.get("action_back"),
-                                tint = Color(0xFF334155)
+                                tint = AppThemeManager.textColor
                             )
                         }
                         Text(
                             text = AppStrings.get("lang_title"),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B)
+                            color = AppThemeManager.textColor
                         )
                     }
                     Icon(
                         imageVector = Icons.Default.Language,
                         contentDescription = null,
-                        tint = Color(0xFF2563EB),
+                        tint = AppThemeManager.primaryColor,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -1725,21 +1755,21 @@ fun LanguageSettingsScreen(
                 Text(
                     text = AppStrings.get("lang_subtitle"),
                     fontSize = 13.sp,
-                    color = Color(0xFF64748B)
+                    color = AppThemeManager.subTextColor
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
+                    color = AppThemeManager.cardColor,
                     shape = RoundedCornerShape(16.dp),
                     shadowElevation = 2.dp
                 ) {
                     Column {
                         LanguageManager.supportedLanguages.forEachIndexed { index, option ->
                             if (index > 0) {
-                                HorizontalDivider(color = Color(0xFFF1F5F9))
+                                HorizontalDivider(color = AppThemeManager.borderColor)
                             }
                             LanguageRow(
                                 englishName = option.nameInEnglish,
@@ -1801,14 +1831,14 @@ fun LanguageRow(
                 text = englishName,
                 fontSize = 16.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = if (isSelected) Color(0xFF2563EB) else Color(0xFF1E293B)
+                color = if (isSelected) AppThemeManager.primaryColor else AppThemeManager.textColor
             )
             if (englishName != nativeName) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = nativeName,
                     fontSize = 13.sp,
-                    color = if (isSelected) Color(0xFF2563EB) else Color(0xFF64748B)
+                    color = if (isSelected) AppThemeManager.primaryColor else AppThemeManager.subTextColor
                 )
             }
         }
@@ -1842,7 +1872,7 @@ fun HelpSupportScreen(
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -1869,20 +1899,20 @@ fun HelpSupportScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = AppStrings.get("action_back"),
-                                tint = Color(0xFF334155)
+                                tint = AppThemeManager.textColor
                             )
                         }
                         Text(
                             text = AppStrings.get("prof_help_support"),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B)
+                            color = AppThemeManager.textColor
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Help,
                         contentDescription = null,
-                        tint = Color(0xFF2563EB),
+                        tint = AppThemeManager.primaryColor,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -1893,13 +1923,13 @@ fun HelpSupportScreen(
                     text = "Frequently asked questions",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B)
+                    color = AppThemeManager.textColor
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
+                    color = AppThemeManager.cardColor,
                     shape = RoundedCornerShape(12.dp),
                     shadowElevation = 2.dp
                 ) {
@@ -1909,8 +1939,16 @@ fun HelpSupportScreen(
                             answer = "Choose Scan Document or Upload Document. Keep the full page visible and use a clear PDF, JPG or PNG.",
                             isExpanded = true
                         )
-                        FaqItem("How do I review extracted actions?", null, false)
-                        FaqItem("Can I edit a task or its deadline?", null, false)
+                        FaqItem(
+                            question = "How do I review extracted actions?",
+                            answer = "After scanning or uploading, tap Review Actions on Notice Details to edit, check, and confirm tasks.",
+                            isExpanded = false
+                        )
+                        FaqItem(
+                            question = "Can I edit a task or its deadline?",
+                            answer = "Yes. Open My Tasks or Reminders, tap Edit on any item, update its deadline or timing preset, and save.",
+                            isExpanded = false
+                        )
                     }
                 }
 
@@ -1944,10 +1982,11 @@ fun HelpSupportScreen(
 
 @Composable
 fun FaqItem(question: String, answer: String?, isExpanded: Boolean) {
+    var expanded by remember { mutableStateOf(isExpanded) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { }
+            .clickable { expanded = !expanded }
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(
@@ -1958,23 +1997,23 @@ fun FaqItem(question: String, answer: String?, isExpanded: Boolean) {
             Text(
                 text = question,
                 fontSize = 12.sp,
-                fontWeight = if (isExpanded) FontWeight.Bold else FontWeight.Medium,
-                color = Color(0xFF334155)
+                fontWeight = if (expanded) FontWeight.Bold else FontWeight.Medium,
+                color = AppThemeManager.textColor
             )
             Icon(
-                imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null,
-                tint = Color(0xFF64748B),
+                tint = AppThemeManager.subTextColor,
                 modifier = Modifier.size(18.dp)
             )
         }
 
-        if (isExpanded && answer != null) {
+        if (expanded && answer != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = answer,
                 fontSize = 12.sp,
-                color = Color(0xFF64748B),
+                color = AppThemeManager.subTextColor,
                 lineHeight = 16.sp
             )
         }

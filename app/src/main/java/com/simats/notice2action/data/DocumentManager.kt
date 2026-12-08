@@ -13,6 +13,7 @@ import java.util.UUID
 object DocumentManager {
     private const val PREF_NAME = "notice2action_docs_pref"
     private const val KEY_DOCS_PREFIX = "saved_documents_json_"
+    private const val KEY_DELETED_DOCS_PREFIX = "deleted_documents_json_"
 
     val documents = mutableStateListOf<NoticeAnalysisResult>()
     private var initializedForUserId: Int = -1
@@ -22,6 +23,58 @@ object DocumentManager {
     }
 
     private fun prefsKeyForUser(userId: Int): String = "$KEY_DOCS_PREFIX$userId"
+    private fun deletedPrefsKeyForUser(userId: Int): String = "$KEY_DELETED_DOCS_PREFIX$userId"
+
+    private fun normalizeTitle(title: String): String = title.trim().lowercase()
+
+    fun isDocumentDeleted(context: Context, title: String): Boolean {
+        val normalized = normalizeTitle(title)
+        if (normalized.isEmpty()) return false
+        return normalized in getDeletedTitles(context)
+    }
+
+    private fun getDeletedTitles(context: Context, userId: Int = resolveUserId(context)): Set<String> {
+        if (userId <= 0) return emptySet()
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(deletedPrefsKeyForUser(userId), null) ?: return emptySet()
+        return try {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val value = normalizeTitle(arr.optString(i))
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun markDeleted(context: Context, title: String) {
+        val userId = resolveUserId(context)
+        val normalized = normalizeTitle(title)
+        if (userId <= 0 || normalized.isEmpty()) return
+        val updated = (getDeletedTitles(context, userId) + normalized).distinct()
+        val arr = JSONArray().apply { updated.forEach { put(it) } }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(deletedPrefsKeyForUser(userId), arr.toString())
+            .commit()
+    }
+
+    private fun unmarkDeleted(context: Context, title: String) {
+        val userId = resolveUserId(context)
+        val normalized = normalizeTitle(title)
+        if (userId <= 0 || normalized.isEmpty()) return
+        val existing = getDeletedTitles(context, userId)
+        if (normalized !in existing) return
+        val remaining = existing.filterNot { it == normalized }
+        val arr = JSONArray().apply { remaining.forEach { put(it) } }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(deletedPrefsKeyForUser(userId), arr.toString())
+            .commit()
+    }
 
     fun init(context: Context, forceReload: Boolean = false) {
         val userId = resolveUserId(context)
@@ -39,13 +92,16 @@ object DocumentManager {
         documents.clear()
 
         if (!jsonStr.isNullOrBlank()) {
+            val deletedTitles = getDeletedTitles(context, userId)
             try {
                 val array = JSONArray(jsonStr)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
                     val parsed = parseDocFromJson(obj)
-                    // Exclude legacy auto-seeded starter notice if previously persisted
-                    if (!(parsed.documentTitle == "Innovation Week 2026" && parsed.referenceNumber == "REF-2026-IW04")) {
+                    // Exclude legacy auto-seeded starter notice or any document the user deleted
+                    if (!(parsed.documentTitle == "Innovation Week 2026" && parsed.referenceNumber == "REF-2026-IW04") &&
+                        normalizeTitle(parsed.documentTitle) !in deletedTitles
+                    ) {
                         documents.add(parsed)
                     }
                 }
@@ -66,6 +122,7 @@ object DocumentManager {
         if (userId > 0) {
             initializedForUserId = userId
         }
+        unmarkDeleted(context, result.documentTitle)
         val existingIndex = documents.indexOfFirst { it.documentTitle.equals(result.documentTitle, ignoreCase = true) }
         if (existingIndex != -1) {
             documents[existingIndex] = result
@@ -110,21 +167,29 @@ object DocumentManager {
     }
 
     fun deleteDocument(context: Context, title: String) {
-        val doc = documents.find { it.documentTitle.equals(title, ignoreCase = true) }
-        if (doc != null) {
-            documents.remove(doc)
-            saveToPrefs(context)
-            val userId = resolveUserId(context)
-            if (userId > 0) {
-                CoroutineScope(Dispatchers.IO).launch {
-                    try {
-                        val body = JSONObject().apply {
-                            put("user_id", userId)
-                            put("document_title", title)
-                        }
-                        ApiClient.postJson("documents/delete_document.php", body)
-                    } catch (_: Exception) {}
-                }
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+
+        documents.removeAll { it.documentTitle.trim().equals(cleanTitle, ignoreCase = true) }
+        markDeleted(context, cleanTitle)
+        saveToPrefs(context)
+
+        if (DocumentAnalysisSession.activeResult?.documentTitle?.trim()?.equals(cleanTitle, ignoreCase = true) == true) {
+            DocumentAnalysisSession.activeResult = null
+            DocumentAnalysisSession.confirmedTasks.clear()
+        }
+        TaskManager.deleteTasksForDocument(context, cleanTitle)
+
+        val userId = resolveUserId(context)
+        if (userId > 0) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val body = JSONObject().apply {
+                        put("user_id", userId)
+                        put("document_title", cleanTitle)
+                    }
+                    ApiClient.postJson("documents/delete_document.php", body)
+                } catch (_: Exception) {}
             }
         }
     }
@@ -172,7 +237,7 @@ object DocumentManager {
                 }
                 array.put(obj)
             }
-            prefs.edit().putString(prefsKeyForUser(userId), array.toString()).apply()
+            prefs.edit().putString(prefsKeyForUser(userId), array.toString()).commit()
         } catch (_: Exception) {}
     }
 
@@ -188,9 +253,9 @@ object DocumentManager {
                         title = a.optString("title", ""),
                         description = a.optString("description", ""),
                         dateTime = a.optString("dateTime", ""),
-                        dateNum = a.optString("dateNum", "20"),
-                        dateMonth = a.optString("dateMonth", "NOV"),
-                        daysLeft = a.optString("daysLeft", "Due Soon"),
+                        dateNum = a.optString("dateNum", ""),
+                        dateMonth = a.optString("dateMonth", ""),
+                        daysLeft = a.optString("daysLeft", ""),
                         priorityText = a.optString("priorityText", "Medium"),
                         statusText = a.optString("statusText", "Verified"),
                         quote = a.optString("quote", ""),
@@ -208,8 +273,12 @@ object DocumentManager {
             categoryColorHex = obj.optLong("categoryColorHex", 0xFF2563EB),
             simpleExplanation = obj.optString("simpleExplanation", ""),
             keySummary = obj.optString("key_summary", ""),
-            primaryDeadline = obj.optString("primaryDeadline", "Upcoming"),
-            daysRemaining = obj.optString("daysRemaining", "Due Soon"),
+            primaryDeadline = obj.optString("primaryDeadline", "").let {
+                if (it.equals("Refer notice instructions", true) || it.equals("Upcoming", true)) "" else it
+            },
+            daysRemaining = obj.optString("daysRemaining", "").let {
+                if (it.equals("Due Soon", true) && obj.optString("primaryDeadline", "").let { d -> d.isBlank() || d.equals("Refer notice instructions", true) }) "" else it
+            },
             issuingAuthority = obj.optString("issuingAuthority", "Institution Authority"),
             referenceNumber = obj.optString("referenceNumber", "REF-2026"),
             rawOcrText = obj.optString("rawOcrText", ""),
@@ -243,20 +312,24 @@ object DocumentManager {
                                             id = item.optString("id", UUID.randomUUID().toString()),
                                             title = item.optString("title", "Action Item"),
                                             description = item.optString("description", ""),
-                                            dateTime = item.optString("dateTime", "Upcoming"),
+                                            dateTime = item.optString("dateTime", ""),
                                             priorityText = item.optString("priorityText", "High")
                                         )
                                     )
                                 }
                             }
+                            val rawDl = d.optString("primary_deadline", "")
+                            val cleanDl = if (rawDl.equals("Refer notice instructions", true) || rawDl.equals("Upcoming", true)) "" else rawDl
+                            val rawRem = d.optString("days_remaining", "")
+                            val cleanRem = if (cleanDl.isBlank()) "" else rawRem
                             fetched.add(
                                 NoticeAnalysisResult(
                                     documentTitle = title,
                                     category = d.optString("category", "Academic"),
                                     simpleExplanation = d.optString("simple_explanation", ""),
                                     keySummary = d.optString("key_summary", ""),
-                                    primaryDeadline = d.optString("primary_deadline", "Upcoming"),
-                                    daysRemaining = d.optString("days_remaining", "Due Soon"),
+                                    primaryDeadline = cleanDl,
+                                    daysRemaining = cleanRem,
                                     issuingAuthority = d.optString("issuing_authority", "Institution Authority"),
                                     referenceNumber = "REF-2026",
                                     rawOcrText = d.optString("raw_ocr_text", ""),
@@ -267,9 +340,12 @@ object DocumentManager {
                     }
                     withContext(Dispatchers.Main) {
                         if (resolveUserId(context) != userId) return@withContext
+                        val deletedTitles = getDeletedTitles(context, userId)
                         var addedAny = false
                         for (res in fetched) {
-                            if (documents.none { it.documentTitle.equals(res.documentTitle, ignoreCase = true) }) {
+                            if (normalizeTitle(res.documentTitle) !in deletedTitles &&
+                                documents.none { it.documentTitle.trim().equals(res.documentTitle.trim(), ignoreCase = true) }
+                            ) {
                                 documents.add(res)
                                 addedAny = true
                             }
@@ -279,7 +355,14 @@ object DocumentManager {
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            } finally {
+                withContext(Dispatchers.Main) {
+                    if (resolveUserId(context) == userId) {
+                        ReminderManager.pruneOrphanedDocumentReminders(context)
+                    }
+                }
+            }
         }
     }
 }

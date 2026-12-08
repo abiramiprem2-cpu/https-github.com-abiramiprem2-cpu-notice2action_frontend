@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.simats.notice2action.data.AppStrings
+import com.simats.notice2action.ui.theme.AppThemeManager
 
 enum class BottomNavTab {
     HOME,
@@ -35,8 +36,16 @@ fun AppBottomBar(
     onRemindersClicked: () -> Unit = {},
     onProfileClicked: () -> Unit = {}
 ) {
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = AppThemeManager.primaryColor,
+        selectedTextColor = AppThemeManager.primaryColor,
+        indicatorColor = AppThemeManager.accentSurfaceColor,
+        unselectedIconColor = AppThemeManager.subTextColor,
+        unselectedTextColor = AppThemeManager.subTextColor
+    )
+
     NavigationBar(
-        containerColor = Color.White,
+        containerColor = AppThemeManager.cardColor,
         tonalElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -57,13 +66,7 @@ fun AppBottomBar(
                     fontWeight = if (currentTab == BottomNavTab.HOME) FontWeight.Bold else FontWeight.Medium
                 )
             },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Color(0xFF2563EB),
-                selectedTextColor = Color(0xFF2563EB),
-                indicatorColor = Color(0xFFDBEAFE),
-                unselectedIconColor = Color(0xFF64748B),
-                unselectedTextColor = Color(0xFF64748B)
-            )
+            colors = itemColors
         )
 
         NavigationBarItem(
@@ -83,13 +86,7 @@ fun AppBottomBar(
                     fontWeight = if (currentTab == BottomNavTab.TASKS) FontWeight.Bold else FontWeight.Medium
                 )
             },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Color(0xFF2563EB),
-                selectedTextColor = Color(0xFF2563EB),
-                indicatorColor = Color(0xFFDBEAFE),
-                unselectedIconColor = Color(0xFF64748B),
-                unselectedTextColor = Color(0xFF64748B)
-            )
+            colors = itemColors
         )
 
         NavigationBarItem(
@@ -109,13 +106,7 @@ fun AppBottomBar(
                     fontWeight = if (currentTab == BottomNavTab.REMINDERS) FontWeight.Bold else FontWeight.Medium
                 )
             },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Color(0xFF2563EB),
-                selectedTextColor = Color(0xFF2563EB),
-                indicatorColor = Color(0xFFDBEAFE),
-                unselectedIconColor = Color(0xFF64748B),
-                unselectedTextColor = Color(0xFF64748B)
-            )
+            colors = itemColors
         )
 
         NavigationBarItem(
@@ -135,13 +126,7 @@ fun AppBottomBar(
                     fontWeight = if (currentTab == BottomNavTab.PROFILE) FontWeight.Bold else FontWeight.Medium
                 )
             },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Color(0xFF2563EB),
-                selectedTextColor = Color(0xFF2563EB),
-                indicatorColor = Color(0xFFDBEAFE),
-                unselectedIconColor = Color(0xFF64748B),
-                unselectedTextColor = Color(0xFF64748B)
-            )
+            colors = itemColors
         )
     }
 }

@@ -1,0 +1,1 @@
+export { DocumentSecurityOtpModal } from './DocumentSecurityOtpModal';

@@ -25,6 +25,7 @@ import com.simats.notice2action.data.TaskManager
 import com.simats.notice2action.data.IntentUtils
 import androidx.compose.ui.platform.LocalContext
 import com.simats.notice2action.data.UserSession
+import com.simats.notice2action.ui.theme.AppThemeManager
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,6 +54,7 @@ fun DashboardScreen(
     val context = LocalContext.current
     val savedUser = remember { SessionManager.getSavedUser(context) }
     var currentUser by remember { mutableStateOf(user ?: UserSession.currentUser ?: savedUser) }
+    var recentDocToDelete by remember { mutableStateOf<NoticeAnalysisResult?>(null) }
 
     LaunchedEffect(user, UserSession.currentUser) {
         val resolved = user ?: UserSession.currentUser ?: SessionManager.getSavedUser(context)
@@ -103,7 +105,7 @@ fun DashboardScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -138,7 +140,7 @@ fun DashboardScreen(
                                     text = "Notice",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF0F172A)
+                                    color = AppThemeManager.textColor
                                 )
                                 Text(
                                     text = "2",
@@ -150,14 +152,14 @@ fun DashboardScreen(
                                     text = "Action",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF0F172A)
+                                    color = AppThemeManager.textColor
                                 )
                             }
                             Text(
                                 text = "${AppStrings.get("dash_good_morning")}, $displayName",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFF64748B),
+                                color = AppThemeManager.subTextColor,
                                 maxLines = 1
                             )
                         }
@@ -190,13 +192,13 @@ fun DashboardScreen(
                             text = displayName,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B)
+                            color = AppThemeManager.textColor
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = displayEmail,
                             fontSize = 12.sp,
-                            color = Color(0xFF64748B)
+                            color = AppThemeManager.subTextColor
                         )
                     }
 
@@ -221,7 +223,7 @@ fun DashboardScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFFEEF2FF), RoundedCornerShape(20.dp))
+                        .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(20.dp))
                         .padding(20.dp)
                 ) {
                     Column {
@@ -229,14 +231,14 @@ fun DashboardScreen(
                             text = AppStrings.get("dash_banner_title"),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B),
+                            color = AppThemeManager.textColor,
                             lineHeight = 24.sp
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = AppStrings.get("dash_banner_sub"),
                             fontSize = 13.sp,
-                            color = Color(0xFF64748B)
+                            color = AppThemeManager.subTextColor
                         )
                     }
                 }
@@ -340,7 +342,7 @@ fun DashboardScreen(
                             .weight(1f)
                             .height(90.dp)
                             .shadow(2.dp, RoundedCornerShape(16.dp))
-                            .background(Color.White, RoundedCornerShape(16.dp))
+                            .background(AppThemeManager.cardColor, RoundedCornerShape(16.dp))
                             .clickable { onUploadDocumentClicked() }
                             .padding(16.dp),
                         contentAlignment = Alignment.BottomStart
@@ -349,7 +351,7 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.Default.UploadFile,
                                 contentDescription = AppStrings.get("dash_upload_document"),
-                                tint = Color(0xFF2563EB),
+                                tint = AppThemeManager.primaryColor,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.height(8.dp))
@@ -357,7 +359,7 @@ fun DashboardScreen(
                                 text = AppStrings.get("dash_upload_document"),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E293B)
+                                color = AppThemeManager.textColor
                             )
                         }
                     }
@@ -378,12 +380,12 @@ fun DashboardScreen(
                             text = docsProcessedCount.toString(),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = AppThemeManager.textColor
                         )
                         Text(
                             text = AppStrings.get("dash_docs_processed"),
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B)
+                            color = AppThemeManager.subTextColor
                         )
                     }
                     Column(modifier = Modifier.weight(1f).clickable { onTasksClicked() }) {
@@ -391,12 +393,12 @@ fun DashboardScreen(
                             text = upcomingActionsCount.toString(),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = AppThemeManager.textColor
                         )
                         Text(
                             text = AppStrings.get("dash_upcoming_actions"),
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B)
+                            color = AppThemeManager.subTextColor
                         )
                     }
                 }
@@ -412,13 +414,13 @@ fun DashboardScreen(
                         text = AppStrings.get("dash_recent_docs"),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
+                        color = AppThemeManager.textColor
                     )
                     Text(
                         text = AppStrings.get("dash_view_all"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF2563EB),
+                        color = AppThemeManager.primaryColor,
                         modifier = Modifier.clickable { onMyDocumentsClicked() }
                     )
                 }
@@ -431,7 +433,7 @@ fun DashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .shadow(1.dp, RoundedCornerShape(16.dp))
-                            .background(Color.White, RoundedCornerShape(16.dp))
+                            .background(AppThemeManager.cardColor, RoundedCornerShape(16.dp))
                             .clickable { onUploadDocumentClicked() }
                             .padding(14.dp)
                     ) {
@@ -439,13 +441,13 @@ fun DashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .background(Color(0xFFEEF2FF), RoundedCornerShape(10.dp)),
+                                    .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(10.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Description,
                                     contentDescription = null,
-                                    tint = Color(0xFF2563EB),
+                                    tint = AppThemeManager.primaryColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -455,13 +457,13 @@ fun DashboardScreen(
                                     text = "No Recent Documents",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
+                                    color = AppThemeManager.textColor
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Upload or scan a notice document to get started.",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF64748B)
+                                    color = AppThemeManager.subTextColor
                                 )
                             }
                         }
@@ -473,7 +475,7 @@ fun DashboardScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .shadow(2.dp, RoundedCornerShape(16.dp))
-                                .background(Color.White, RoundedCornerShape(16.dp))
+                                .background(AppThemeManager.cardColor, RoundedCornerShape(16.dp))
                                 .clickable {
                                     DocumentAnalysisSession.activeResult = doc
                                     onMyDocumentsClicked()
@@ -490,13 +492,13 @@ fun DashboardScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(40.dp)
-                                                .background(Color(0xFFEEF2FF), RoundedCornerShape(10.dp)),
+                                                .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(10.dp)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Description,
                                                 contentDescription = null,
-                                                tint = Color(0xFF2563EB),
+                                                tint = AppThemeManager.primaryColor,
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
@@ -506,25 +508,38 @@ fun DashboardScreen(
                                                 text = doc.documentTitle,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF0F172A),
+                                                color = AppThemeManager.textColor,
                                                 maxLines = 1
                                             )
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
                                                 text = "🏛 ${doc.issuingAuthority} • ${doc.category}",
                                                 fontSize = 11.sp,
-                                                color = Color(0xFF64748B),
+                                                color = AppThemeManager.subTextColor,
                                                 maxLines = 1
                                             )
                                         }
                                     }
 
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = null,
-                                        tint = Color(0xFF94A3B8),
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { recentDocToDelete = doc },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Delete document",
+                                                tint = Color(0xFFEF4444),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = Color(0xFF94A3B8),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -534,16 +549,24 @@ fun DashboardScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .background(Color(0xFFFEF3C7), RoundedCornerShape(8.dp))
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
+                                    if (doc.primaryDeadline.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .background(Color(0xFFFEF3C7), RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Due: ${doc.primaryDeadline}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFD97706)
+                                            )
+                                        }
+                                    } else {
                                         Text(
-                                            text = "Due: ${doc.primaryDeadline}",
+                                            text = "No deadline in file",
                                             fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFD97706)
+                                            color = Color(0xFF94A3B8)
                                         )
                                     }
                                     Text(
@@ -557,6 +580,30 @@ fun DashboardScreen(
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                     }
+
+                    if (recentDocToDelete != null) {
+                        val docTitle = recentDocToDelete!!.documentTitle
+                        AlertDialog(
+                            onDismissRequest = { recentDocToDelete = null },
+                            title = { Text("Delete Notice", fontWeight = FontWeight.Bold) },
+                            text = { Text("Delete \"$docTitle\"? It will be permanently removed from Recent Documents, My Documents, and associated tasks.") },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        DocumentManager.deleteDocument(context, docTitle)
+                                        recentDocToDelete = null
+                                    }
+                                ) {
+                                    Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { recentDocToDelete = null }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -565,7 +612,7 @@ fun DashboardScreen(
                     text = AppStrings.get("dash_upcoming_deadlines"),
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0F172A)
+                    color = AppThemeManager.textColor
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -576,7 +623,7 @@ fun DashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .shadow(1.dp, RoundedCornerShape(16.dp))
-                            .background(Color.White, RoundedCornerShape(16.dp))
+                            .background(AppThemeManager.cardColor, RoundedCornerShape(16.dp))
                             .clickable { onTasksClicked() }
                             .padding(14.dp)
                     ) {
@@ -587,10 +634,10 @@ fun DashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .background(Color(0xFFEFF6FF), CircleShape),
+                                    .background(AppThemeManager.accentSurfaceColor, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.CalendarToday, contentDescription = null, tint = AppThemeManager.primaryColor, modifier = Modifier.size(18.dp))
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
@@ -599,13 +646,13 @@ fun DashboardScreen(
                                     text = if (hasAnyActivity) "All Tasks Completed! 🎉" else "No Upcoming Deadlines",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
+                                    color = AppThemeManager.textColor
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = if (hasAnyActivity) "No pending actions. You are completely up to date." else "Upload or scan a document to extract deadlines and tasks.",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF64748B)
+                                    color = AppThemeManager.subTextColor
                                 )
                             }
                         }
@@ -622,7 +669,7 @@ fun DashboardScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .shadow(2.dp, RoundedCornerShape(16.dp))
-                                .background(Color.White, RoundedCornerShape(16.dp))
+                                .background(AppThemeManager.cardColor, RoundedCornerShape(16.dp))
                                 .clickable {
                                     DocumentAnalysisSession.selectedTask = task
                                     onTasksClicked()
@@ -638,10 +685,10 @@ fun DashboardScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(36.dp)
-                                            .background(Color(0xFFDBEAFE), CircleShape),
+                                            .background(AppThemeManager.accentSurfaceColor, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.CalendarToday, contentDescription = null, tint = AppThemeManager.primaryColor, modifier = Modifier.size(18.dp))
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
@@ -649,30 +696,32 @@ fun DashboardScreen(
                                             text = task.title,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0F172A),
+                                            color = AppThemeManager.textColor,
                                             maxLines = 1
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = task.documentTitle,
                                             fontSize = 11.sp,
-                                            color = Color(0xFF64748B),
+                                            color = AppThemeManager.subTextColor,
                                             maxLines = 1
                                         )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Default.Event,
-                                                contentDescription = null,
-                                                tint = Color(0xFF64748B),
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = task.dateTime,
-                                                fontSize = 10.sp,
-                                                color = Color(0xFF64748B)
-                                            )
+                                        if (task.dateTime.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Event,
+                                                    contentDescription = null,
+                                                    tint = AppThemeManager.subTextColor,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = task.dateTime,
+                                                    fontSize = 10.sp,
+                                                    color = AppThemeManager.subTextColor
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -764,7 +813,7 @@ fun NavigationDrawerScreen(
                     .fillMaxHeight()
                     .fillMaxWidth(0.82f)
                     .clickable(enabled = false) {},
-                color = Color.White,
+                color = AppThemeManager.cardColor,
                 shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
                 tonalElevation = 8.dp
             ) {
@@ -786,7 +835,7 @@ fun NavigationDrawerScreen(
                                 logoSize = 34.dp,
                                 titleSize = 15,
                                 subtitle = "Document Workspace",
-                                isLightMode = true
+                                isLightMode = !AppThemeManager.isDark
                             )
                             IconButton(
                                 onClick = onClose,
@@ -795,7 +844,7 @@ fun NavigationDrawerScreen(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Close",
-                                    tint = Color(0xFF64748B),
+                                    tint = AppThemeManager.subTextColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -816,17 +865,17 @@ fun NavigationDrawerScreen(
                             text = drawerName,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = AppThemeManager.textColor
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = drawerEmail,
                             fontSize = 12.sp,
-                            color = Color(0xFF64748B)
+                            color = AppThemeManager.subTextColor
                         )
 
                         Spacer(modifier = Modifier.height(24.dp))
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
+                        HorizontalDivider(color = AppThemeManager.borderColor)
                         Spacer(modifier = Modifier.height(16.dp))
 
                         val menuItems = listOf(
@@ -845,7 +894,7 @@ fun NavigationDrawerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) Color(0xFFEEF2FF) else Color.Transparent)
+                                    .background(if (isSelected) AppThemeManager.accentSurfaceColor else Color.Transparent)
                                     .clickable {
                                         clickAction()
                                     }
@@ -855,7 +904,7 @@ fun NavigationDrawerScreen(
                                 Icon(
                                     imageVector = iconVector,
                                     contentDescription = title,
-                                    tint = if (isSelected) Color(0xFF2563EB) else Color(0xFF64748B),
+                                    tint = if (isSelected) AppThemeManager.primaryColor else AppThemeManager.subTextColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(14.dp))
@@ -863,14 +912,14 @@ fun NavigationDrawerScreen(
                                     text = title,
                                     fontSize = 14.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) Color(0xFF2563EB) else Color(0xFF334155)
+                                    color = if (isSelected) AppThemeManager.primaryColor else AppThemeManager.textColor
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
+                        HorizontalDivider(color = AppThemeManager.borderColor)
                         Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
@@ -904,18 +953,18 @@ fun NavigationDrawerScreen(
                             text = "Notice2Action",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = AppThemeManager.textColor
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = AppStrings.get("dash_banner_sub"),
                             fontSize = 11.sp,
-                            color = Color(0xFF64748B)
+                            color = AppThemeManager.subTextColor
                         )
                         Text(
-                            text = "Demo workspace • v1.0.0",
+                            text = "Personal workspace • v1.0.0",
                             fontSize = 10.sp,
-                            color = Color(0xFF94A3B8)
+                            color = AppThemeManager.subTextColor.copy(alpha = 0.75f)
                         )
                     }
                 }
@@ -931,14 +980,14 @@ fun NavigationDrawerScreen(
                     text = "Logout of Notice2Action?",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0F172A)
+                    color = AppThemeManager.textColor
                 )
             },
             text = {
                 Text(
                     text = "Are you sure you want to log out of your workspace account?",
                     fontSize = 13.sp,
-                    color = Color(0xFF475569)
+                    color = AppThemeManager.subTextColor
                 )
             },
             confirmButton = {
@@ -957,10 +1006,10 @@ fun NavigationDrawerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) {
-                    Text(text = "Cancel", color = Color(0xFF64748B))
+                    Text(text = "Cancel", color = AppThemeManager.subTextColor)
                 }
             },
-            containerColor = Color.White,
+            containerColor = AppThemeManager.cardColor,
             shape = RoundedCornerShape(16.dp)
         )
     }

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.simats.notice2action.ui.theme.AppThemeManager
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CalendarToday
@@ -123,15 +124,27 @@ fun ReviewSuggestedActionsScreen(
                         )
                     }
 
-                    IconButton(
-                        onClick = { },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Options",
-                            tint = Color(0xFF64748B)
-                        )
+                    Box {
+                        var showOptions by remember { mutableStateOf(false) }
+                        IconButton(
+                            onClick = { showOptions = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Options",
+                                tint = Color(0xFF64748B)
+                            )
+                        }
+                        DropdownMenu(expanded = showOptions, onDismissRequest = { showOptions = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Back to Notice") },
+                                onClick = {
+                                    showOptions = false
+                                    onBackClicked()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -251,6 +264,9 @@ fun ReviewSuggestedActionsScreen(
                     actionItems.forEach { act ->
                         TaskManager.addTask(context, act, docTitle)
                     }
+                    analysis?.let {
+                        com.simats.notice2action.data.ReminderManager.ensureDocumentReminder(context, it)
+                    }
                     onConfirmActions()
                 },
                 modifier = Modifier
@@ -335,48 +351,50 @@ fun SuggestedActionCard(
                 lineHeight = 16.sp
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            if (dateTime.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Color(0xFFF8FAFC),
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFFF8FAFC),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarToday,
-                            contentDescription = null,
-                            tint = Color(0xFF2563EB),
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = dateTime,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF334155)
-                        )
-                    }
-
-                    Surface(
-                        color = statusBg,
-                        shape = RoundedCornerShape(4.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = statusText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusTextColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CalendarToday,
+                                contentDescription = null,
+                                tint = Color(0xFF2563EB),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = dateTime,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF334155)
+                            )
+                        }
+
+                        Surface(
+                            color = statusBg,
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = statusText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusTextColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -394,7 +412,7 @@ fun UpcomingActionsScreen(
     } else {
         DocumentAnalysisSession.activeResult?.actions ?: emptyList()
     }
-    val sourceTitle = DocumentAnalysisSession.activeResult?.documentTitle ?: "Innovation Week 2026"
+    val sourceTitle = DocumentAnalysisSession.activeResult?.documentTitle ?: "Notice Document"
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -680,7 +698,7 @@ fun MyTasksScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -704,12 +722,12 @@ fun MyTasksScreen(
                         text = AppStrings.get("tasks_title"),
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
+                        color = AppThemeManager.textColor
                     )
                     Icon(
                         imageVector = Icons.Default.GridView,
                         contentDescription = null,
-                        tint = Color(0xFF2563EB),
+                        tint = AppThemeManager.primaryColor,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -727,10 +745,10 @@ fun MyTasksScreen(
                         Box(
                             modifier = Modifier
                                 .size(72.dp)
-                                .background(Color(0xFFEEF2FF), CircleShape),
+                                .background(AppThemeManager.accentSurfaceColor, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Assignment, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(36.dp))
+                            Icon(Icons.AutoMirrored.Filled.Assignment, contentDescription = null, tint = AppThemeManager.primaryColor, modifier = Modifier.size(36.dp))
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
@@ -739,7 +757,7 @@ fun MyTasksScreen(
                             text = AppStrings.get("tasks_empty_title"),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A),
+                            color = AppThemeManager.textColor,
                             textAlign = TextAlign.Center
                         )
 
@@ -748,7 +766,7 @@ fun MyTasksScreen(
                         Text(
                             text = AppStrings.get("tasks_empty_desc"),
                             fontSize = 13.sp,
-                            color = Color(0xFF64748B),
+                            color = AppThemeManager.subTextColor,
                             textAlign = TextAlign.Center,
                             lineHeight = 18.sp
                         )
@@ -1064,7 +1082,7 @@ fun TaskCardItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        color = Color.White,
+        color = AppThemeManager.cardColor,
         shape = RoundedCornerShape(16.dp),
         shadowElevation = 2.dp
     ) {
@@ -1109,23 +1127,23 @@ fun TaskCardItem(
                         text = title,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isCompleted) Color(0xFF94A3B8) else Color(0xFF0F172A),
+                        color = if (isCompleted) AppThemeManager.subTextColor else AppThemeManager.textColor,
                         style = if (isCompleted) TextStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough) else TextStyle()
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle,
                         fontSize = 11.sp,
-                        color = Color(0xFF64748B),
+                        color = AppThemeManager.subTextColor,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(12.dp))
+                            Icon(Icons.Default.CalendarToday, contentDescription = null, tint = AppThemeManager.subTextColor, modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = date, fontSize = 11.sp, color = Color(0xFF334155))
+                            Text(text = date, fontSize = 11.sp, color = AppThemeManager.subTextColor)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
@@ -1176,7 +1194,7 @@ fun TaskDetailsScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -1200,18 +1218,18 @@ fun TaskDetailsScreen(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .background(Color(0xFFEEF2FF), CircleShape)
+                                .background(AppThemeManager.accentSurfaceColor, CircleShape)
                                 .clickable { onBackClicked() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color(0xFF4F46E5), modifier = Modifier.size(20.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AppThemeManager.primaryColor, modifier = Modifier.size(20.dp))
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = AppStrings.get("tasks_task_details"),
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B)
+                            color = AppThemeManager.textColor
                         )
                     }
                     Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color(0xFF3B82F6), modifier = Modifier.size(20.dp))
@@ -1362,31 +1380,33 @@ fun TaskDetailsScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
-                                            text = currentTask.dateTime,
+                                            text = currentTask.dateTime.ifBlank { "No deadline in file" },
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Color(0xFF0F172A)
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "Extracted deadline • " + (activeDoc?.issuingAuthority ?: "Notice Document"),
+                                            text = (if (currentTask.dateTime.isNotBlank()) "Extracted deadline • " else "Source • ") + (activeDoc?.issuingAuthority ?: "Notice Document"),
                                             fontSize = 11.sp,
                                             color = Color(0xFF64748B)
                                         )
                                     }
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .background(Color(0xFFEEF2FF), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = currentTask.daysLeft.ifBlank { "Due soon" },
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF2563EB)
-                                    )
+                                if (currentTask.daysLeft.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(Color(0xFFEEF2FF), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = currentTask.daysLeft,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF2563EB)
+                                        )
+                                    }
                                 }
                             }
 
@@ -1424,9 +1444,9 @@ fun TaskDetailsScreen(
                         listOf("Review notice instructions", "Complete task requirements", "Verify deadline date")
                     }
 
-                    val checkedStateList = remember(checklistItems) {
+                    val checkedStateList = remember(currentTask.id, checklistItems) {
                         mutableStateListOf<Boolean>().apply {
-                            repeat(checklistItems.size) { add(it == 0) }
+                            addAll(TaskManager.getChecklistStates(context, currentTask.id, checklistItems.size))
                         }
                     }
 
@@ -1485,6 +1505,11 @@ fun TaskDetailsScreen(
                                         .clickable {
                                             if (idx < checkedStateList.size) {
                                                 checkedStateList[idx] = !checkedStateList[idx]
+                                                TaskManager.saveChecklistStates(
+                                                    context,
+                                                    currentTask.id,
+                                                    checkedStateList.toList()
+                                                )
                                             }
                                         }
                                         .padding(vertical = 4.dp)
@@ -1740,7 +1765,7 @@ fun EditTaskScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -1765,18 +1790,18 @@ fun EditTaskScreen(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .background(Color(0xFFEEF2FF), CircleShape)
+                                .background(AppThemeManager.accentSurfaceColor, CircleShape)
                                 .clickable { onBackClicked() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color(0xFF4F46E5), modifier = Modifier.size(20.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AppThemeManager.primaryColor, modifier = Modifier.size(20.dp))
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = if (existingTask != null) AppStrings.get("tasks_edit_task") else AppStrings.get("tasks_create_task"),
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = AppThemeManager.textColor
                         )
                     }
 
@@ -2120,9 +2145,9 @@ fun EditTaskScreen(
             // Save Task Button
             Button(
                 onClick = {
-                    val titleText = if (taskTitle.isBlank()) "Untitled Task" else taskTitle
-                    val finalDueDate = if (dueDate.isBlank()) "20 Oct 2026 • 5:00 PM" else dueDate
-                    val finalReminderTime = if (reminderTime.isBlank()) "19 Oct 2026 • 9:00 AM" else reminderTime
+                    val titleText = if (taskTitle.isBlank()) "Untitled Task" else taskTitle.trim()
+                    val finalDueDate = dueDate.trim()
+                    val finalReminderTime = reminderTime.trim()
                     val updatedTask = ActionTask(
                         id = existingTask?.id ?: UUID.randomUUID().toString(),
                         title = titleText,
@@ -2130,8 +2155,9 @@ fun EditTaskScreen(
                         dateTime = finalDueDate,
                         priorityText = selectedPriority,
                         category = DocumentAnalysisSession.activeResult?.category ?: "Document Task",
-                        reminderTime = finalReminderTime,
-                        checklistItems = checklist.toList()
+                        reminderTime = finalReminderTime.ifBlank { "9:00 AM" },
+                        checklistItems = checklist.toList(),
+                        documentTitle = existingTask?.documentTitle ?: DocumentAnalysisSession.activeResult?.documentTitle ?: "Custom Task"
                     )
 
                     val confirmedList: MutableList<ActionTask> = DocumentAnalysisSession.confirmedTasks
@@ -2152,17 +2178,33 @@ fun EditTaskScreen(
                     TaskManager.addTask(
                         context = context,
                         task = updatedTask,
-                        documentTitle = DocumentAnalysisSession.activeResult?.documentTitle ?: "Custom Task"
+                        documentTitle = updatedTask.documentTitle
                     )
 
-                    // Add to ReminderManager
-                    ReminderManager.addCustomReminder(
-                        title = titleText,
-                        deadline = dueDate,
-                        scheduled = reminderTime,
-                        source = DocumentAnalysisSession.activeResult?.documentTitle ?: "Custom Task",
-                        context = context
-                    )
+                    // Update existing reminder or add new one if user provided a reminder/due date
+                    val existingReminder = ReminderManager.reminders.find {
+                        it.taskId == updatedTask.id ||
+                            (existingTask != null && it.title.equals(existingTask.title, ignoreCase = true))
+                    }
+                    if (existingReminder != null) {
+                        ReminderManager.editReminder(
+                            id = existingReminder.id,
+                            newTitle = titleText,
+                            newDeadline = finalDueDate.ifBlank { finalReminderTime },
+                            newScheduled = finalReminderTime,
+                            preset = if (finalReminderTime.isNotBlank()) "Exact reminder time" else existingReminder.timingPreset,
+                            context = context
+                        )
+                    } else if (finalReminderTime.isNotBlank() || finalDueDate.isNotBlank()) {
+                        ReminderManager.addCustomReminder(
+                            title = titleText,
+                            deadline = finalDueDate.ifBlank { finalReminderTime },
+                            scheduled = finalReminderTime.ifBlank { finalDueDate },
+                            source = updatedTask.documentTitle,
+                            preset = if (finalReminderTime.isNotBlank()) "Exact reminder time" else com.simats.notice2action.data.NotificationHelper.defaultPreset,
+                            context = context
+                        )
+                    }
 
                     onBackClicked()
                 },

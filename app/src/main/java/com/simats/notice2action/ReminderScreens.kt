@@ -47,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import com.simats.notice2action.data.ReminderManager
 import com.simats.notice2action.data.ReminderItemModel
+import com.simats.notice2action.ui.theme.AppThemeManager
 
 @Composable
 fun RemindersScreen(
@@ -57,13 +58,17 @@ fun RemindersScreen(
     onUploadClicked: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        ReminderManager.init(context)
+    }
     var selectedTab by remember { mutableStateOf("Upcoming") }
     var reminderToDelete by remember { mutableStateOf<ReminderItemModel?>(null) }
+    var reminderToEdit by remember { mutableStateOf<ReminderItemModel?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -86,7 +91,7 @@ fun RemindersScreen(
                         text = AppStrings.get("rem_title"),
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
+                        color = AppThemeManager.textColor
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
@@ -170,7 +175,10 @@ fun RemindersScreen(
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
-                if (ReminderManager.reminders.isEmpty()) {
+                val upcomingReminders = ReminderManager.getUpcomingReminders()
+                val pastReminders = ReminderManager.getPastReminders()
+
+                if (upcomingReminders.isEmpty() && pastReminders.isEmpty()) {
                     // Empty Reminders View when no document has been uploaded yet
                     Column(
                         modifier = Modifier
@@ -193,7 +201,7 @@ fun RemindersScreen(
                             text = AppStrings.get("rem_empty_title"),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A),
+                            color = AppThemeManager.textColor,
                             textAlign = TextAlign.Center
                         )
 
@@ -202,7 +210,7 @@ fun RemindersScreen(
                         Text(
                             text = AppStrings.get("rem_empty_desc"),
                             fontSize = 13.sp,
-                            color = Color(0xFF64748B),
+                            color = AppThemeManager.subTextColor,
                             textAlign = TextAlign.Center,
                             lineHeight = 18.sp
                         )
@@ -248,7 +256,7 @@ fun RemindersScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFFEEF2FF), RoundedCornerShape(12.dp))
+                            .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(12.dp))
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -256,7 +264,7 @@ fun RemindersScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .background(
-                                    if (selectedTab == "Upcoming") Color.White else Color.Transparent,
+                                    if (selectedTab == "Upcoming") AppThemeManager.cardColor else Color.Transparent,
                                     RoundedCornerShape(8.dp)
                                 )
                                 .shadow(
@@ -271,7 +279,7 @@ fun RemindersScreen(
                                 text = AppStrings.get("rem_tab_upcoming"),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selectedTab == "Upcoming") Color(0xFF2563EB) else Color(0xFF64748B)
+                                color = if (selectedTab == "Upcoming") AppThemeManager.primaryColor else AppThemeManager.subTextColor
                             )
                         }
 
@@ -279,7 +287,7 @@ fun RemindersScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .background(
-                                    if (selectedTab == "Past") Color.White else Color.Transparent,
+                                    if (selectedTab == "Past") AppThemeManager.cardColor else Color.Transparent,
                                     RoundedCornerShape(8.dp)
                                 )
                                 .shadow(
@@ -294,7 +302,7 @@ fun RemindersScreen(
                                 text = AppStrings.get("rem_tab_past"),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (selectedTab == "Past") Color(0xFF2563EB) else Color(0xFF64748B)
+                                color = if (selectedTab == "Past") AppThemeManager.primaryColor else AppThemeManager.subTextColor
                             )
                         }
                     }
@@ -331,9 +339,9 @@ fun RemindersScreen(
 
                     // Cards list from ReminderManager
                     val displayedReminders = if (selectedTab == "Upcoming") {
-                        ReminderManager.getUpcomingReminders()
+                        upcomingReminders
                     } else {
-                        ReminderManager.getPastReminders()
+                        pastReminders
                     }
 
                     if (displayedReminders.isEmpty()) {
@@ -354,7 +362,7 @@ fun RemindersScreen(
                             ReminderCard(
                                 item = item,
                                 onToggle = { ReminderManager.toggleReminder(item.id, context) },
-                                onEdit = { onSettingsClicked() },
+                                onEdit = { reminderToEdit = item },
                                 onDelete = { reminderToDelete = item }
                             )
                             Spacer(modifier = Modifier.height(12.dp))
@@ -451,13 +459,45 @@ fun RemindersScreen(
     }
 
     if (showAddDialog) {
-        val todayStr = remember {
-            val sdf = SimpleDateFormat("dd MMM yyyy • h:mm a", Locale.getDefault())
-            sdf.format(Date(System.currentTimeMillis() + 300_000L))
+        val defaultCal = remember {
+            Calendar.getInstance().apply { add(Calendar.MINUTE, 2) }
+        }
+        var pickedDate by remember {
+            mutableStateOf(SimpleDateFormat("dd MMM yyyy", Locale.US).format(defaultCal.time))
+        }
+        var pickedTime by remember {
+            mutableStateOf(SimpleDateFormat("h:mm a", Locale.US).format(defaultCal.time))
         }
         var newTitle by remember { mutableStateOf("") }
-        var newDeadline by remember { mutableStateOf(todayStr) }
-        var selectedPreset by remember { mutableStateOf("1 day before (9:00 AM)") }
+        var newDeadline by remember { mutableStateOf("$pickedDate • $pickedTime") }
+        var selectedPreset by remember { mutableStateOf("Exact reminder time") }
+
+        val addDatePicker = DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val cal = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
+                pickedDate = SimpleDateFormat("dd MMM yyyy", Locale.US).format(cal.time)
+                newDeadline = "$pickedDate • $pickedTime"
+            },
+            defaultCal.get(Calendar.YEAR),
+            defaultCal.get(Calendar.MONTH),
+            defaultCal.get(Calendar.DAY_OF_MONTH)
+        )
+
+        val addTimePicker = TimePickerDialog(
+            context,
+            { _, hourOfDay, minute ->
+                val cal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, hourOfDay)
+                    set(Calendar.MINUTE, minute)
+                }
+                pickedTime = SimpleDateFormat("h:mm a", Locale.US).format(cal.time)
+                newDeadline = "$pickedDate • $pickedTime"
+            },
+            defaultCal.get(Calendar.HOUR_OF_DAY),
+            defaultCal.get(Calendar.MINUTE),
+            false
+        )
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -466,7 +506,7 @@ fun RemindersScreen(
                     text = "Add Smart Deadline Reminder",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0F172A)
+                    color = AppThemeManager.textColor
                 )
             },
             text = {
@@ -479,10 +519,34 @@ fun RemindersScreen(
                         singleLine = true
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { addDatePicker.show() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(text = pickedDate, fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { addTimePicker.show() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(text = pickedTime, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = newDeadline,
                         onValueChange = { newDeadline = it },
-                        label = { Text("Deadline Date & Time") },
+                        label = { Text("Reminder Date & Time") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -491,22 +555,26 @@ fun RemindersScreen(
                         text = "Alert Preset",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF475569)
+                        color = AppThemeManager.subTextColor
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("1 day before (9:00 AM)", "2 hours before", "Day of deadline").forEach { preset ->
+                        listOf("Exact reminder time", "1 day before (9:00 AM)", "2 hours before").forEach { preset ->
                             val isSelected = selectedPreset == preset
                             Surface(
-                                color = if (isSelected) Color(0xFF2563EB) else Color(0xFFF1F5F9),
+                                color = if (isSelected) Color(0xFF2563EB) else AppThemeManager.subtleSurfaceColor,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.clickable { selectedPreset = preset }
                             ) {
                                 Text(
-                                    text = if (preset.startsWith("1 day")) "1 day before" else if (preset.startsWith("2 hours")) "2 hrs before" else "On deadline",
+                                    text = when {
+                                        preset.startsWith("Exact") -> "Exact time"
+                                        preset.startsWith("1 day") -> "1 day before"
+                                        else -> "2 hrs before"
+                                    },
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) Color.White else Color(0xFF475569),
+                                    color = if (isSelected) Color.White else AppThemeManager.subTextColor,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -528,7 +596,7 @@ fun RemindersScreen(
                     Button(
                         onClick = {
                             val title = newTitle.ifBlank { "Smart Deadline Reminder" }
-                            val fullDeadline = newDeadline.ifBlank { todayStr }
+                            val fullDeadline = newDeadline.ifBlank { "$pickedDate • $pickedTime" }
                             ReminderManager.addCustomReminder(
                                 title = title.trim(),
                                 deadline = fullDeadline.trim(),
@@ -548,10 +616,170 @@ fun RemindersScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) {
-                    Text(text = "Cancel", color = Color(0xFF64748B))
+                    Text(text = "Cancel", color = AppThemeManager.subTextColor)
                 }
             },
-            containerColor = Color.White,
+            containerColor = AppThemeManager.cardColor,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    if (reminderToEdit != null) {
+        val editing = reminderToEdit!!
+        val editCal = remember(editing.id) { Calendar.getInstance() }
+        var editPickedDate by remember(editing.id) {
+            mutableStateOf(
+                if (editing.deadline.contains("•")) editing.deadline.substringBefore("•").trim()
+                else SimpleDateFormat("dd MMM yyyy", Locale.US).format(editCal.time)
+            )
+        }
+        var editPickedTime by remember(editing.id) {
+            mutableStateOf(
+                if (editing.deadline.contains("•")) editing.deadline.substringAfter("•").trim()
+                else SimpleDateFormat("h:mm a", Locale.US).format(editCal.time)
+            )
+        }
+        var editTitle by remember(editing.id) { mutableStateOf(editing.title) }
+        var editDeadline by remember(editing.id) { mutableStateOf(editing.deadline) }
+        var editPreset by remember(editing.id) { mutableStateOf(editing.timingPreset) }
+
+        val editDatePicker = DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val cal = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
+                editPickedDate = SimpleDateFormat("dd MMM yyyy", Locale.US).format(cal.time)
+                editDeadline = "$editPickedDate • $editPickedTime"
+            },
+            editCal.get(Calendar.YEAR),
+            editCal.get(Calendar.MONTH),
+            editCal.get(Calendar.DAY_OF_MONTH)
+        )
+
+        val editTimePicker = TimePickerDialog(
+            context,
+            { _, hourOfDay, minute ->
+                val cal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, hourOfDay)
+                    set(Calendar.MINUTE, minute)
+                }
+                editPickedTime = SimpleDateFormat("h:mm a", Locale.US).format(cal.time)
+                editDeadline = "$editPickedDate • $editPickedTime"
+            },
+            editCal.get(Calendar.HOUR_OF_DAY),
+            editCal.get(Calendar.MINUTE),
+            false
+        )
+
+        AlertDialog(
+            onDismissRequest = { reminderToEdit = null },
+            title = {
+                Text(
+                    text = "Edit Reminder",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppThemeManager.textColor
+                )
+            },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it },
+                        label = { Text("Reminder Title") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { editDatePicker.show() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(text = editPickedDate, fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { editTimePicker.show() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(text = editPickedTime, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = editDeadline,
+                        onValueChange = { editDeadline = it },
+                        label = { Text("Deadline Date & Time") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Alert Preset",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppThemeManager.subTextColor
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Exact reminder time", "1 day before (9:00 AM)", "2 hours before").forEach { preset ->
+                            val isSelected = editPreset == preset
+                            Surface(
+                                color = if (isSelected) Color(0xFF2563EB) else AppThemeManager.subtleSurfaceColor,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.clickable { editPreset = preset }
+                            ) {
+                                Text(
+                                    text = when {
+                                        preset.startsWith("Exact") -> "Exact time"
+                                        preset.startsWith("1 day") -> "1 day before"
+                                        else -> "2 hrs before"
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSelected) Color.White else AppThemeManager.subTextColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editTitle.isNotBlank()) {
+                            ReminderManager.editReminder(
+                                id = editing.id,
+                                newTitle = editTitle.trim(),
+                                newDeadline = editDeadline.trim().ifBlank { editing.deadline },
+                                newScheduled = "",
+                                preset = editPreset,
+                                context = context
+                            )
+                        }
+                        reminderToEdit = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(text = "Update", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { reminderToEdit = null }) {
+                    Text(text = "Cancel", color = AppThemeManager.subTextColor)
+                }
+            },
+            containerColor = AppThemeManager.cardColor,
             shape = RoundedCornerShape(16.dp)
         )
     }
@@ -566,10 +794,10 @@ fun ReminderCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = AppThemeManager.cardColor,
         shape = RoundedCornerShape(16.dp),
         shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+        border = BorderStroke(1.dp, AppThemeManager.borderColor)
     ) {
         Column(
             modifier = Modifier.padding(16.dp)
@@ -596,7 +824,7 @@ fun ReminderCard(
                         text = item.title,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
+                        color = AppThemeManager.textColor
                     )
                 }
 
@@ -659,15 +887,19 @@ fun ReminderCard(
                 text = "Alert scheduled: ${item.scheduledTime}",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color(0xFF334155)
+                color = AppThemeManager.textColor
             )
 
             Spacer(modifier = Modifier.height(2.dp))
 
             Text(
-                text = "Notice deadline: ${item.deadline}",
+                text = if (item.deadline.isNotBlank() && !item.deadline.equals("No deadline in file", ignoreCase = true)) {
+                    "Notice deadline: ${item.deadline}"
+                } else {
+                    "Follow-up alert for uploaded notice (no deadline in file)"
+                },
                 fontSize = 11.sp,
-                color = Color(0xFF64748B)
+                color = AppThemeManager.subTextColor
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -678,19 +910,34 @@ fun ReminderCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val statusLabel = when {
+                        item.status.equals("completed", ignoreCase = true) -> "Completed"
+                        item.initialEnabled -> "Active"
+                        else -> "Paused"
+                    }
+                    val statusBg = when {
+                        item.status.equals("completed", ignoreCase = true) -> Color(0xFFE0F2FE)
+                        item.initialEnabled -> Color(0xFFDCFCE7)
+                        else -> Color(0xFFF1F5F9)
+                    }
+                    val statusFg = when {
+                        item.status.equals("completed", ignoreCase = true) -> Color(0xFF0369A1)
+                        item.initialEnabled -> Color(0xFF16A34A)
+                        else -> Color(0xFF64748B)
+                    }
                     Box(
                         modifier = Modifier
                             .background(
-                                color = if (item.initialEnabled) Color(0xFFDCFCE7) else Color(0xFFF1F5F9),
+                                color = statusBg,
                                 shape = RoundedCornerShape(6.dp)
                             )
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = if (item.initialEnabled) "Active" else "Paused",
+                            text = statusLabel,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (item.initialEnabled) Color(0xFF16A34A) else Color(0xFF64748B)
+                            color = statusFg
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
@@ -715,9 +962,17 @@ fun ReminderSettingsScreen(
     onBackClicked: () -> Unit
 ) {
     val context = LocalContext.current
-    var allowNotifications by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        NotificationHelper.loadPreferences(context)
+    }
+    var allowNotifications by remember { mutableStateOf(NotificationHelper.isNotificationsAllowed) }
     var soundEnabled by remember { mutableStateOf(NotificationHelper.isSoundEnabled) }
     var vibrationEnabled by remember { mutableStateOf(NotificationHelper.isVibrationEnabled) }
+    val presetOptions = listOf("On the due day", "1 day before (9:00 AM)", "3 days before (9:00 AM)", "7 days before (9:00 AM)")
+    var selectedPresetIndex by remember {
+        val idx = presetOptions.indexOfFirst { it.equals(NotificationHelper.defaultPreset, ignoreCase = true) }
+        mutableIntStateOf(if (idx >= 0) idx else 1)
+    }
 
     val areNotificationsEnabled = remember(context) {
         NotificationManagerCompat.from(context).areNotificationsEnabled()
@@ -725,11 +980,11 @@ fun ReminderSettingsScreen(
 
     val todayCalendar = Calendar.getInstance()
     val initialDate = remember {
-        SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(todayCalendar.time)
+        SimpleDateFormat("dd MMM yyyy", Locale.US).format(todayCalendar.time)
     }
     val initialTime = remember {
         val cal = Calendar.getInstance().apply { add(Calendar.MINUTE, 2) }
-        SimpleDateFormat("h:mm a", Locale.getDefault()).format(cal.time)
+        SimpleDateFormat("h:mm a", Locale.US).format(cal.time)
     }
 
     var customDate by remember { mutableStateOf(initialDate) }
@@ -740,7 +995,7 @@ fun ReminderSettingsScreen(
         context,
         { _, year, month, dayOfMonth ->
             val cal = Calendar.getInstance().apply { set(year, month, dayOfMonth) }
-            val sdf = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+            val sdf = SimpleDateFormat("dd MMM yyyy", Locale.US)
             customDate = sdf.format(cal.time)
         },
         calendar.get(Calendar.YEAR),
@@ -755,7 +1010,7 @@ fun ReminderSettingsScreen(
                 set(Calendar.HOUR_OF_DAY, hourOfDay)
                 set(Calendar.MINUTE, minute)
             }
-            val sdf = SimpleDateFormat("h:mm a", Locale.getDefault())
+            val sdf = SimpleDateFormat("h:mm a", Locale.US)
             customTime = sdf.format(cal.time)
         },
         calendar.get(Calendar.HOUR_OF_DAY),
@@ -765,7 +1020,7 @@ fun ReminderSettingsScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -800,7 +1055,7 @@ fun ReminderSettingsScreen(
                             text = AppStrings.get("rem_settings"),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            color = AppThemeManager.textColor
                         )
                     }
                     Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color(0xFF2563EB), modifier = Modifier.size(20.dp))
@@ -861,7 +1116,7 @@ fun ReminderSettingsScreen(
                 // Card 1: Allow Notifications
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
+                    color = AppThemeManager.cardColor,
                     shape = RoundedCornerShape(16.dp),
                     shadowElevation = 2.dp
                 ) {
@@ -873,26 +1128,29 @@ fun ReminderSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Notifications, contentDescription = null, tint = Color(0xFF2563EB), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Notifications, contentDescription = null, tint = AppThemeManager.primaryColor, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
                                     text = AppStrings.get("rem_allow_notif"),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
+                                    color = AppThemeManager.textColor
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Visual preference • Not device permission",
+                                    text = if (allowNotifications) "Reminder alerts enabled" else "Reminder alerts muted",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF64748B)
+                                    color = AppThemeManager.subTextColor
                                 )
                             }
                         }
                         Switch(
                             checked = allowNotifications,
-                            onCheckedChange = { allowNotifications = it },
+                            onCheckedChange = {
+                                allowNotifications = it
+                                NotificationHelper.savePreferences(context, it, soundEnabled, vibrationEnabled, presetOptions[selectedPresetIndex])
+                            },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = Color(0xFF2563EB)
@@ -909,19 +1167,17 @@ fun ReminderSettingsScreen(
                     text = "Default reminder presets",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0F172A)
+                    color = AppThemeManager.textColor
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
+                    color = AppThemeManager.cardColor,
                     shape = RoundedCornerShape(16.dp),
                     shadowElevation = 2.dp
                 ) {
-                    var selectedPresetIndex by remember { mutableStateOf(1) }
-                    val presetOptions = listOf("On the due day", "1 day before", "3 days before", "7 days before")
                     Column(modifier = Modifier.padding(16.dp)) {
                         presetOptions.forEachIndexed { index, text ->
                             val isChecked = selectedPresetIndex == index
@@ -936,12 +1192,12 @@ fun ReminderSettingsScreen(
                                     modifier = Modifier
                                         .size(20.dp)
                                         .background(
-                                            color = if (isChecked) Color(0xFF2563EB) else Color.White,
+                                            color = if (isChecked) Color(0xFF2563EB) else AppThemeManager.cardColor,
                                             shape = RoundedCornerShape(4.dp)
                                         )
                                         .border(
                                             width = 1.5.dp,
-                                            color = if (isChecked) Color.Transparent else Color(0xFFCBD5E1),
+                                            color = if (isChecked) Color.Transparent else AppThemeManager.borderColor,
                                             shape = RoundedCornerShape(4.dp)
                                         ),
                                     contentAlignment = Alignment.Center
@@ -955,7 +1211,7 @@ fun ReminderSettingsScreen(
                                     text = text,
                                     fontSize = 13.sp,
                                     fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = Color(0xFF334155)
+                                    color = AppThemeManager.textColor
                                 )
                             }
                         }
@@ -977,7 +1233,7 @@ fun ReminderSettingsScreen(
                         color = Color(0xFF0F172A)
                     )
                     Text(
-                        text = "Proposal task",
+                        text = "Custom alert",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF2563EB)
@@ -1121,7 +1377,7 @@ fun ReminderSettingsScreen(
                 // Sound and Vibration Card
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
+                    color = AppThemeManager.cardColor,
                     shape = RoundedCornerShape(16.dp),
                     shadowElevation = 2.dp
                 ) {
@@ -1135,7 +1391,7 @@ fun ReminderSettingsScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                     contentDescription = "Sound",
-                                    tint = Color(0xFF2563EB),
+                                    tint = AppThemeManager.primaryColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1144,13 +1400,13 @@ fun ReminderSettingsScreen(
                                         text = "Notification sound",
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F172A)
+                                        color = AppThemeManager.textColor
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = if (soundEnabled) "Sound enabled" else "Muted",
                                         fontSize = 11.sp,
-                                        color = Color(0xFF64748B)
+                                        color = AppThemeManager.subTextColor
                                     )
                                 }
                             }
@@ -1169,7 +1425,7 @@ fun ReminderSettingsScreen(
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
-                        HorizontalDivider(color = Color(0xFFF1F5F9))
+                        HorizontalDivider(color = AppThemeManager.borderColor)
                         Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
@@ -1181,7 +1437,7 @@ fun ReminderSettingsScreen(
                                 Icon(
                                     imageVector = Icons.Default.Vibration,
                                     contentDescription = "Vibration",
-                                    tint = Color(0xFF2563EB),
+                                    tint = AppThemeManager.primaryColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1189,7 +1445,7 @@ fun ReminderSettingsScreen(
                                     text = AppStrings.get("rem_vibration"),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
+                                    color = AppThemeManager.textColor
                                 )
                             }
                             Switch(
@@ -1239,9 +1495,20 @@ fun ReminderSettingsScreen(
             // Save Settings Button
             Button(
                 onClick = {
-                    NotificationHelper.isSoundEnabled = soundEnabled
-                    NotificationHelper.isVibrationEnabled = vibrationEnabled
-                    NotificationHelper.createNotificationChannel(context)
+                    NotificationHelper.savePreferences(
+                        context = context,
+                        allowNotifications = allowNotifications,
+                        soundEnabled = soundEnabled,
+                        vibrationEnabled = vibrationEnabled,
+                        preset = presetOptions[selectedPresetIndex]
+                    )
+                    if (allowNotifications) {
+                        ReminderManager.reschedulePendingReminders(context)
+                    } else {
+                        ReminderManager.reminders.forEach {
+                            NotificationHelper.cancelTaskReminder(context, it.id, it.title)
+                        }
+                    }
                     Toast.makeText(context, "Notification settings updated!", Toast.LENGTH_SHORT).show()
                     onBackClicked()
                 },

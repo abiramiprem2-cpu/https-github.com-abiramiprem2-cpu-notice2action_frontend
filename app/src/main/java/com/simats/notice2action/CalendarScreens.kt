@@ -4,6 +4,7 @@ import com.simats.notice2action.data.DocumentAnalysisSession
 import com.simats.notice2action.data.AppStrings
 import com.simats.notice2action.data.TaskManager
 import com.simats.notice2action.data.ReminderManager
+import com.simats.notice2action.ui.theme.AppThemeManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Notifications
@@ -32,12 +33,16 @@ fun CalendarScreen(
     onBackClicked: () -> Unit,
     onAddTaskClicked: () -> Unit = {}
 ) {
-    var selectedMonthIndex by remember { mutableStateOf(9) }
+    val todayCal = remember { java.util.Calendar.getInstance() }
+    var selectedMonthIndex by remember { mutableStateOf(todayCal.get(java.util.Calendar.MONTH)) }
     val months = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-    var selectedDay by remember { mutableStateOf(20) }
+    var selectedDay by remember { mutableStateOf(todayCal.get(java.util.Calendar.DAY_OF_MONTH)) }
+    val calTasks = TaskManager.tasks
+    val calReminders = ReminderManager.getUpcomingReminders()
+    val upcomingCount = calTasks.count { !it.isCompleted && it.dateTime.isNotBlank() }
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF8FAFC)
+        color = AppThemeManager.backgroundColor
     ) {
         Column(
             modifier = Modifier
@@ -55,26 +60,26 @@ fun CalendarScreen(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .background(Color(0xFFEEF2FF), RoundedCornerShape(12.dp))
+                        .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(12.dp))
                         .clickable { onBackClicked() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color(0xFF3B82F6), modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = AppThemeManager.primaryColor, modifier = Modifier.size(20.dp))
                 }
                 Text(
                     text = AppStrings.get("dash_calendar"),
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B)
+                    color = AppThemeManager.textColor
                 )
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .background(Color.White, CircleShape)
+                        .background(AppThemeManager.cardColor, CircleShape)
                         .shadow(1.dp, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Notifications, contentDescription = "Reminders", tint = Color(0xFF64748B), modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Notifications, contentDescription = "Reminders", tint = AppThemeManager.subTextColor, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -83,7 +88,7 @@ fun CalendarScreen(
             // Calendar Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.White,
+                color = AppThemeManager.cardColor,
                 shape = RoundedCornerShape(24.dp),
                 shadowElevation = 4.dp
             ) {
@@ -99,33 +104,33 @@ fun CalendarScreen(
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
-                                .background(Color(0xFFF1F5F9), CircleShape)
+                                .background(AppThemeManager.subtleSurfaceColor, CircleShape)
                                 .clickable { selectedMonthIndex = if (selectedMonthIndex > 0) selectedMonthIndex - 1 else 11 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = "‹", fontSize = 24.sp, color = Color(0xFF64748B))
+                            Text(text = "‹", fontSize = 24.sp, color = AppThemeManager.subTextColor)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "${months[selectedMonthIndex]} 2026",
+                                text = "${months[selectedMonthIndex]} ${todayCal.get(java.util.Calendar.YEAR)}",
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E293B)
+                                color = AppThemeManager.textColor
                             )
                             Text(
-                                text = "3 upcoming deadlines",
+                                text = "$upcomingCount upcoming deadline${if (upcomingCount == 1) "" else "s"}",
                                 fontSize = 12.sp,
-                                color = Color(0xFF94A3B8)
+                                color = AppThemeManager.subTextColor
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
-                                .background(Color(0xFFF1F5F9), CircleShape)
+                                .background(AppThemeManager.subtleSurfaceColor, CircleShape)
                                 .clickable { selectedMonthIndex = if (selectedMonthIndex < 11) selectedMonthIndex + 1 else 0 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = "›", fontSize = 24.sp, color = Color(0xFF64748B))
+                            Text(text = "›", fontSize = 24.sp, color = AppThemeManager.subTextColor)
                         }
                     }
 
@@ -164,7 +169,14 @@ fun CalendarScreen(
                                 if (dayIndex < days.size) {
                                     val day = days[dayIndex]
                                     val isSelected = day == selectedDay
-                                    val hasEvent = day == 22 || day == 24 || day == 25
+                                    val monthShort = months[selectedMonthIndex].take(3)
+                                    val hasEvent = calTasks.any { t ->
+                                        t.dateTime.contains(monthShort, ignoreCase = true) &&
+                                            Regex("""\b0?$day\b""").containsMatchIn(t.dateTime)
+                                    } || calReminders.any { r ->
+                                        r.scheduledTime.contains(monthShort, ignoreCase = true) &&
+                                            Regex("""\b0?$day\b""").containsMatchIn(r.scheduledTime)
+                                    }
 
                                     Column(
                                         modifier = Modifier.weight(1f).clickable { selectedDay = day },
@@ -183,7 +195,7 @@ fun CalendarScreen(
                                                 text = day.toString(),
                                                 fontSize = 14.sp,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSelected) Color.White else Color(0xFF1E293B)
+                                                color = if (isSelected) Color.White else AppThemeManager.textColor
                                             )
                                         }
                                         if (hasEvent || isSelected) {
@@ -228,31 +240,28 @@ fun CalendarScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Day $selectedDay • ${months[selectedMonthIndex]} 2026",
+                        text = "Day $selectedDay • ${months[selectedMonthIndex]} ${todayCal.get(java.util.Calendar.YEAR)}",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1E293B)
+                        color = AppThemeManager.textColor
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .background(Color(0xFFEEF2FF), RoundedCornerShape(8.dp))
+                        .background(AppThemeManager.accentSurfaceColor, RoundedCornerShape(8.dp))
                         .clickable { onAddTaskClicked() }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = "+", fontSize = 16.sp, color = Color(0xFF2563EB), fontWeight = FontWeight.Bold)
+                        Text(text = "+", fontSize = 16.sp, color = AppThemeManager.primaryColor, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Add Task", fontSize = 13.sp, color = Color(0xFF2563EB), fontWeight = FontWeight.Bold)
+                        Text(text = "Add Task", fontSize = 13.sp, color = AppThemeManager.primaryColor, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-
-            val calTasks = TaskManager.tasks
-            val calReminders = ReminderManager.reminders
 
             // Events List
             Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -271,7 +280,7 @@ fun CalendarScreen(
                     }
                 } else {
                     calTasks.forEach { task ->
-                        val timeStr = if (task.dateTime.contains("•")) task.dateTime.substringAfter("•").trim() else "10:00 AM"
+                        val timeStr = if (task.dateTime.contains("•")) task.dateTime.substringAfter("•").trim() else if (task.dateTime.isNotBlank()) task.dateTime else "Task"
                         val barCol = when (task.priorityText.lowercase()) {
                             "high" -> Color(0xFFDC2626)
                             "medium" -> Color(0xFFD97706)
@@ -287,11 +296,12 @@ fun CalendarScreen(
                     }
 
                     calReminders.take(2).forEach { rem ->
+                        val remTime = rem.scheduledTime.substringAfter("•", "9:00 AM").trim().replace(" ", "\n")
                         EventCard(
-                            time = "9:00\nAM",
+                            time = remTime,
                             title = rem.title,
-                            subtitle = "${rem.sourceDocument} • Scheduled Reminder",
-                            barColor = Color(0xFF2563EB)
+                            subtitle = "${rem.sourceDocument} • ${rem.timingPreset}",
+                            barColor = AppThemeManager.primaryColor
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
@@ -305,7 +315,7 @@ fun CalendarScreen(
 fun EventCard(time: String, title: String, subtitle: String, barColor: Color) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = AppThemeManager.cardColor,
         shape = RoundedCornerShape(16.dp),
         shadowElevation = 2.dp
     ) {
@@ -319,7 +329,7 @@ fun EventCard(time: String, title: String, subtitle: String, barColor: Color) {
                 text = time,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color(0xFF94A3B8),
+                color = AppThemeManager.subTextColor,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.width(40.dp)
             )
@@ -340,17 +350,17 @@ fun EventCard(time: String, title: String, subtitle: String, barColor: Color) {
                     text = title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B)
+                    color = AppThemeManager.textColor
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = subtitle,
                     fontSize = 12.sp,
-                    color = Color(0xFF64748B)
+                    color = AppThemeManager.subTextColor
                 )
             }
             
-            Text(text = "›", fontSize = 20.sp, color = Color(0xFF94A3B8))
+            Text(text = "›", fontSize = 20.sp, color = AppThemeManager.subTextColor)
         }
     }
 }

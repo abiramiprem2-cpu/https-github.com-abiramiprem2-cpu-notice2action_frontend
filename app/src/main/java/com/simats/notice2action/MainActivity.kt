@@ -28,6 +28,7 @@ import com.simats.notice2action.data.ReminderManager
 import com.simats.notice2action.data.SessionManager
 import com.simats.notice2action.data.TaskManager
 import com.simats.notice2action.data.UserSession
+import com.simats.notice2action.ui.theme.AppThemeManager
 import com.simats.notice2action.ui.theme.Notice2actionTheme
 import kotlinx.coroutines.delay
 import androidx.activity.compose.BackHandler
@@ -47,8 +48,11 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppThemeManager.init(this)
         LanguageManager.init(this)
+        NotificationHelper.loadPreferences(this)
         NotificationHelper.createNotificationChannel(this)
+        val launchTargetScreen = intent?.getStringExtra("targetScreen")
         enableEdgeToEdge()
         setContent {
             Notice2actionTheme {
@@ -165,7 +169,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             delay(1000L)
-                            currentScreen = AppScreen.MAIN
+                            currentScreen = if (launchTargetScreen == "REMINDERS") AppScreen.REMINDERS else AppScreen.MAIN
                         } else if (savedEmail.isNotBlank() && savedPassword.isNotBlank()) {
                             // Auto-login with saved credentials
                             try {
@@ -182,7 +186,7 @@ class MainActivity : ComponentActivity() {
                                         ReminderManager.init(context, forceReload = true)
                                     }
                                     delay(800L)
-                                    currentScreen = AppScreen.MAIN
+                                    currentScreen = if (launchTargetScreen == "REMINDERS") AppScreen.REMINDERS else AppScreen.MAIN
                                 } else {
                                     delay(1200L)
                                     currentScreen = AppScreen.LOGIN
@@ -309,8 +313,8 @@ class MainActivity : ComponentActivity() {
                                     user = activeUser,
                                     onScanDocumentClicked = { currentScreen = AppScreen.SCAN_DOCUMENT },
                                     onUploadDocumentClicked = { currentScreen = AppScreen.UPLOAD_DOCUMENT },
-                                    onProfileClicked = { },
-                                    onMenuClicked = { },
+                                    onProfileClicked = { currentScreen = AppScreen.PROFILE },
+                                    onMenuClicked = { currentScreen = AppScreen.MAIN },
                                     onRemindersClicked = { currentScreen = AppScreen.REMINDERS },
                                     onMyDocumentsClicked = { currentScreen = AppScreen.MY_DOCUMENTS },
                                     onTasksClicked = { currentScreen = AppScreen.MY_TASKS },
@@ -477,14 +481,14 @@ class MainActivity : ComponentActivity() {
                                     text = "Exit Notice2Action?",
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
+                                    color = AppThemeManager.textColor
                                 )
                             },
                             text = {
                                 Text(
                                     text = "Are you sure you want to exit the application?",
                                     fontSize = 13.sp,
-                                    color = Color(0xFF475569)
+                                    color = AppThemeManager.subTextColor
                                 )
                             },
                             confirmButton = {
@@ -501,10 +505,10 @@ class MainActivity : ComponentActivity() {
                             },
                             dismissButton = {
                                 TextButton(onClick = { showExitConfirmDialog = false }) {
-                                    Text(text = "Cancel", color = Color(0xFF64748B))
+                                    Text(text = "Cancel", color = AppThemeManager.subTextColor)
                                 }
                             },
-                            containerColor = Color.White,
+                            containerColor = AppThemeManager.cardColor,
                             shape = RoundedCornerShape(16.dp)
                         )
                     }

@@ -6,11 +6,18 @@ object NoticeAiAssistant {
 
         return when {
             q.contains("deadline") || q.contains("due date") || q.contains("by when") || q.contains("last date") || q.contains("when") -> {
-                "The primary deadline for '${document.documentTitle}' is ${document.primaryDeadline} (${document.daysRemaining}). Please make sure to complete all required submissions or steps beforehand."
+                if (document.primaryDeadline.isNotBlank()) {
+                    val rem = if (document.daysRemaining.isNotBlank()) " (${document.daysRemaining})" else ""
+                    "The primary deadline for '${document.documentTitle}' is ${document.primaryDeadline}$rem. Please make sure to complete all required submissions or steps beforehand."
+                } else {
+                    "Not mentioned in the notice."
+                }
             }
             q.contains("action") || q.contains("what should i do") || q.contains("to do") || q.contains("steps") || q.contains("task") -> {
                 if (document.actions.isNotEmpty()) {
-                    val list = document.actions.joinToString("\n") { "• ${it.title} (Due: ${it.dateTime})" }
+                    val list = document.actions.joinToString("\n") {
+                        if (it.dateTime.isNotBlank()) "• ${it.title} (Due: ${it.dateTime})" else "• ${it.title}"
+                    }
                     "Here are the actions identified from this notice:\n$list"
                 } else {
                     "No immediate action tasks were detected in this notice."
@@ -28,7 +35,7 @@ object NoticeAiAssistant {
                 if (lines.isNotEmpty()) {
                     "Payment & fee details extracted from the notice:\n" + lines.take(3).joinToString("\n") { "• ${it.trim()}" }
                 } else {
-                    "No specific fee or monetary payment requirement was found in this document."
+                    "Not mentioned in the notice."
                 }
             }
             q.contains("venue") || q.contains("where") || q.contains("location") || q.contains("room") || q.contains("hall") || q.contains("lab") -> {
@@ -39,7 +46,7 @@ object NoticeAiAssistant {
                 if (lines.isNotEmpty()) {
                     "Venue/Location details from the notice:\n" + lines.take(3).joinToString("\n") { "• ${it.trim()}" }
                 } else {
-                    "The notice does not specify a separate physical venue; submissions and procedures are handled online or via department office."
+                    "Not mentioned in the notice."
                 }
             }
             q.contains("summary") || q.contains("what is this") || q.contains("about") || q.contains("explain") || q.contains("purpose") -> {
@@ -50,7 +57,8 @@ object NoticeAiAssistant {
                 if (document.tamilExplanation.isNotBlank()) {
                     "தமிழ் விளக்கம்:\n${document.tamilExplanation}"
                 } else {
-                    "தமிழ் விளக்கம்: இந்த அறிவிப்பு ${document.documentTitle} பற்றியது. கடைசி தேதி: ${document.primaryDeadline}."
+                    "தமிழ் விளக்கம்: இந்த அறிவிப்பு ${document.documentTitle} பற்றியது." +
+                        if (document.primaryDeadline.isNotBlank()) " கடைசி தேதி: ${document.primaryDeadline}." else ""
                 }
             }
             else -> {
@@ -62,7 +70,8 @@ object NoticeAiAssistant {
                     "Relevant excerpt from the document:\n" + matchingLines.take(3).joinToString("\n") { "• ${it.trim()}" }
                 } else {
                     val fallback = if (document.simpleExplanation.isNotBlank()) document.simpleExplanation.take(150) else document.keySummary.take(150)
-                    "Regarding '${document.documentTitle}', this is a ${document.category} notice issued by ${document.issuingAuthority}. Primary deadline is ${document.primaryDeadline}.\n\n$fallback..."
+                    val dlNote = if (document.primaryDeadline.isNotBlank()) " Primary deadline is ${document.primaryDeadline}." else ""
+                    "Regarding '${document.documentTitle}', this is a ${document.category} notice issued by ${document.issuingAuthority}.$dlNote\n\n$fallback"
                 }
             }
         }

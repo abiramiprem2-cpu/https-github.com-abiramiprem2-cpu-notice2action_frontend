@@ -23,16 +23,16 @@ data class ActionTask(
     val title: String,
     val description: String,
     val dateTime: String,
-    val dateNum: String = "20",
-    val dateMonth: String = "NOV",
-    val daysLeft: String = "Due Soon",
+    val dateNum: String = "",
+    val dateMonth: String = "",
+    val daysLeft: String = "",
     val priorityText: String = "High",
-    val statusText: String = "Verified date",
+    val statusText: String = "Extracted from notice",
     val quote: String = "",
     val category: String = "Academic",
     var isConfirmed: Boolean = true,
     var isCompleted: Boolean = false,
-    var reminderTime: String = "19 Oct 2026 • 9:00 AM",
+    var reminderTime: String = "",
     var checklistItems: List<String> = emptyList(),
     var documentTitle: String = "Notice Document"
 )
@@ -117,6 +117,7 @@ object DocumentAnalysisSession {
         result.actions.forEach { action ->
             TaskManager.addTask(context, action, result.documentTitle)
         }
+        ReminderManager.ensureDocumentReminder(context, result)
 
         try {
             StreakAndAchievementManager.recordNoticeScanned(context)
@@ -129,79 +130,87 @@ object DocumentAnalysisSession {
         context: Context,
         bitmap: Bitmap?,
         uri: Uri?
-    ): String = suspendCancellableCoroutine { continuation ->
+    ): String {
+        if (uri != null) {
+            val mime = try { context.contentResolver.getType(uri) ?: "" } catch (_: Exception) { "" }
+            val uriStr = uri.toString()
+
+            // 1. Plain text files (.txt, text/*)
+            if (mime.startsWith("text/") || uriStr.endsWith(".txt", true)) {
+                try {
+                    val txt = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    if (!txt.isNullOrBlank()) return txt
+                } catch (_: Throwable) {}
+            }
+
+            // 2. PDF files: OCR up to first 3 pages
+            val isPdf = mime == "application/pdf" || uriStr.endsWith(".pdf", true)
+            if (isPdf) {
+                try {
+                    val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                    if (pfd != null) {
+                        val renderer = PdfRenderer(pfd)
+                        val pageTexts = mutableListOf<String>()
+                        val maxPages = renderer.pageCount.coerceAtMost(3)
+                        for (pageIdx in 0 until maxPages) {
+                            val page = renderer.openPage(pageIdx)
+                            val scale = 2f
+                            val bmp = Bitmap.createBitmap(
+                                (page.width * scale).toInt(),
+                                (page.height * scale).toInt(),
+                                Bitmap.Config.ARGB_8888
+                            )
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            page.close()
+                            val text = runMlKitOcr(InputImage.fromBitmap(bmp, 0))
+                            if (text.isNotBlank()) pageTexts.add(text)
+                        }
+                        renderer.close()
+                        pfd.close()
+                        if (pageTexts.isNotEmpty()) {
+                            return pageTexts.joinToString("\n")
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+
+            // 3. Image via EXIF-aware InputImage.fromFilePath
+            try {
+                val imgText = runMlKitOcr(InputImage.fromFilePath(context, uri))
+                if (imgText.isNotBlank()) return imgText
+            } catch (_: Throwable) {}
+
+            // 4. Stream decode fallback
+            try {
+                var decodedBmp: Bitmap? = null
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    decodedBmp = BitmapFactory.decodeStream(stream, null, opts)
+                }
+                if (decodedBmp != null) {
+                    val text = runMlKitOcr(InputImage.fromBitmap(decodedBmp!!, 0))
+                    if (text.isNotBlank()) return text
+                }
+            } catch (_: Throwable) {}
+        }
+
+        // 5. Fallback to in-memory bitmap (camera capture)
+        if (bitmap != null) {
+            return runMlKitOcr(InputImage.fromBitmap(bitmap, 0))
+        }
+        return ""
+    }
+
+    private suspend fun runMlKitOcr(inputImage: InputImage): String = suspendCancellableCoroutine { continuation ->
         try {
             val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            var inputImage: InputImage? = null
-
-            if (uri != null) {
-                // 1. Check if it is a PDF file
-                val isPdf = try {
-                    val mime = context.contentResolver.getType(uri) ?: ""
-                    mime == "application/pdf" || uri.toString().endsWith(".pdf", true)
-                } catch (_: Exception) { false }
-
-                if (isPdf) {
-                    try {
-                        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
-                        if (pfd != null) {
-                            val renderer = PdfRenderer(pfd)
-                            if (renderer.pageCount > 0) {
-                                val page = renderer.openPage(0)
-                                val scale = 2f
-                                val bmp = Bitmap.createBitmap(
-                                    (page.width * scale).toInt(),
-                                    (page.height * scale).toInt(),
-                                    Bitmap.Config.ARGB_8888
-                                )
-                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                page.close()
-                                inputImage = InputImage.fromBitmap(bmp, 0)
-                            }
-                            renderer.close()
-                            pfd.close()
-                        }
-                    } catch (_: Throwable) {}
+            recognizer.process(inputImage)
+                .addOnSuccessListener { visionText ->
+                    if (continuation.isActive) continuation.resume(visionText.text)
                 }
-
-                // 2. If not PDF or PDF render failed, try fromFilePath for image (reads EXIF orientation automatically!)
-                if (inputImage == null) {
-                    try {
-                        inputImage = InputImage.fromFilePath(context, uri)
-                    } catch (_: Throwable) {}
+                .addOnFailureListener {
+                    if (continuation.isActive) continuation.resume("")
                 }
-
-                // 3. Fallback: stream decode with downsampling to prevent OutOfMemoryError
-                if (inputImage == null) {
-                    try {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                            val bmp = BitmapFactory.decodeStream(stream, null, opts)
-                            if (bmp != null) {
-                                inputImage = InputImage.fromBitmap(bmp, 0)
-                            }
-                        }
-                    } catch (_: Throwable) {}
-                }
-            }
-
-            // 4. Fallback to in-memory bitmap (e.g. from camera capture)
-            if (inputImage == null && bitmap != null) {
-                inputImage = InputImage.fromBitmap(bitmap, 0)
-            }
-
-            val finalImage = inputImage
-            if (finalImage != null) {
-                recognizer.process(finalImage)
-                    .addOnSuccessListener { visionText ->
-                        if (continuation.isActive) continuation.resume(visionText.text)
-                    }
-                    .addOnFailureListener {
-                        if (continuation.isActive) continuation.resume("")
-                    }
-            } else {
-                if (continuation.isActive) continuation.resume("")
-            }
         } catch (_: Throwable) {
             if (continuation.isActive) continuation.resume("")
         }
@@ -288,8 +297,7 @@ object DocumentAnalysisSession {
         // 3. EXTRACT REFERENCE CODE
         // =========================================================================
         val refRegex = Regex("""(?:Ref|Circular|Notice|Memo|Order|Rc|File|Bill\s*No|Invoice\s*No|Receipt\s*No)[\s.:#-]+([A-Za-z0-9/_-]{3,35})""", RegexOption.IGNORE_CASE)
-        val detectedRef = refRegex.find(ocrText)?.groupValues?.getOrNull(1)
-            ?: "N2A/2026/DOC-${Math.abs(docTitle.hashCode() % 900 + 100)}"
+        val detectedRef = refRegex.find(ocrText)?.groupValues?.getOrNull(1) ?: ""
 
         // =========================================================================
         // 4. DETECT CATEGORY FROM ACTUAL DOCUMENT TEXT
@@ -322,59 +330,90 @@ object DocumentAnalysisSession {
         }
 
         // =========================================================================
-        // 5. EXTRACT DATES & DEADLINES VIA REGEX FROM ACTUAL DOCUMENT TEXT
+        // 5. EXTRACT DATES & DEADLINES ONLY WHEN PRESENT IN DOCUMENT TEXT
         // =========================================================================
         val dateRegex = Regex(
-            """\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{2,4})\b""",
+            """\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*,?\s+\d{2,4})\b""",
             RegexOption.IGNORE_CASE
         )
         val altDateRegex = Regex(
             """\b((?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{2,4})\b""",
             RegexOption.IGNORE_CASE
         )
+        val shortMonthDayRegex = Regex(
+            """\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*)\b""",
+            RegexOption.IGNORE_CASE
+        )
         val numericDateRegex = Regex("""\b(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\b""")
+        val isoDateRegex = Regex("""\b(\d{4}-\d{1,2}-\d{1,2})\b""")
         val timeRegex = Regex("""\b(\d{1,2}(?::\d{2})?\s*(?:AM|PM|am|pm))\b""")
 
-        val extractedDates = dateRegex.findAll(ocrText).map { it.value }.toList() +
-                             altDateRegex.findAll(ocrText).map { it.value }.toList() +
-                             numericDateRegex.findAll(ocrText).map { it.value }.toList()
+        val extractedDates = (
+            dateRegex.findAll(ocrText).map { it.value.trim() }.toList() +
+            altDateRegex.findAll(ocrText).map { it.value.trim() }.toList() +
+            isoDateRegex.findAll(ocrText).map { it.value.trim() }.toList() +
+            numericDateRegex.findAll(ocrText).map { it.value.trim() }.toList() +
+            shortMonthDayRegex.findAll(ocrText).map { it.value.trim() }.toList()
+        ).distinct()
 
-        val detectedDate = extractedDates.firstOrNull() ?: "Date specified in notice"
-        val detectedTime = timeRegex.find(ocrText)?.value ?: "5:00 PM"
-        val primaryDeadline = if (extractedDates.isNotEmpty()) "$detectedDate • $detectedTime" else "Refer notice instructions"
+        val hasDeadline = extractedDates.isNotEmpty()
+        val detectedDate = extractedDates.firstOrNull() ?: ""
+        val detectedTime = if (hasDeadline) timeRegex.find(ocrText)?.value?.trim() else null
+        val primaryDeadline = when {
+            hasDeadline && !detectedTime.isNullOrBlank() -> "$detectedDate • $detectedTime"
+            hasDeadline -> detectedDate
+            else -> ""
+        }
+        val primaryDateMeta = if (hasDeadline) parseDateMeta(detectedDate) else DateMeta("", "", "")
 
         // =========================================================================
-        // 6. SYNTHESIZE "WHAT IS THE DOCUMENT ABOUT" FROM ACTUAL DOCUMENT SENTENCES
+        // 6. SYNTHESIZE SHORT SUMMARY FROM ACTUAL DOCUMENT SENTENCES
         // =========================================================================
-        val coreContentSentences = rawLines.filter { l ->
+        val informativeLines = rawLines.filter { l ->
             val low = l.lowercase()
-            l.length in 25..160 &&
-            (low.contains("hereby") || low.contains("inform") || low.contains("notif") ||
-             low.contains("request") || low.contains("direct") || low.contains("conduct") ||
-             low.contains("attend") || low.contains("submit") || low.contains("pay") ||
-             low.contains("schedul") || low.contains("regard") || low.contains("held on") ||
-             low.contains("closed") || low.contains("holiday") || low.contains("deadline") ||
-             low.contains("fee") || low.contains("exam"))
+            l.length in 18..180 &&
+            !low.startsWith("tel") && !low.startsWith("phone") &&
+            !low.startsWith("email") && !low.startsWith("www.") &&
+            !low.startsWith("http") && !low.startsWith("ref")
+        }
+
+        val coreContentSentences = informativeLines.filter { l ->
+            val low = l.lowercase()
+            low.contains("hereby") || low.contains("inform") || low.contains("notif") ||
+                low.contains("request") || low.contains("direct") || low.contains("conduct") ||
+                low.contains("attend") || low.contains("submit") || low.contains("pay") ||
+                low.contains("schedul") || low.contains("regard") || low.contains("held on") ||
+                low.contains("closed") || low.contains("holiday") || low.contains("deadline") ||
+                low.contains("fee") || low.contains("exam")
         }.take(2)
 
-        val documentSummarySnippet = if (coreContentSentences.isNotEmpty()) {
-            coreContentSentences.joinToString(". ")
-        } else if (rawLines.size > 2) {
-            rawLines.drop(1).take(2).joinToString(". ")
+        val chosenSnippet = when {
+            coreContentSentences.isNotEmpty() -> coreContentSentences.joinToString(". ")
+            informativeLines.isNotEmpty() -> informativeLines.take(2).joinToString(". ")
+            rawLines.isNotEmpty() -> rawLines.take(2).joinToString(". ")
+            else -> ""
+        }.replace("..", ".").trim()
+
+        val shortBody = if (chosenSnippet.length > 200) {
+            chosenSnippet.take(197).trimEnd() + "..."
         } else {
-            "This document communicates official requirements and instructions regarding '$docTitle'."
+            chosenSnippet
         }
 
-        val whatIsItAbout = if (hasText) {
-            "This document is an official $docCategory issued by $authority regarding '$docTitle'. $documentSummarySnippet All concerned individuals are instructed to review the requirements and act accordingly."
+        val whatIsItAbout = if (hasText && shortBody.isNotBlank()) {
+            val prefix = if (authority != "Administrative Office") "$authority — " else ""
+            val rawSummary = "$prefix$shortBody"
+            if (rawSummary.length > 240) rawSummary.take(237).trimEnd() + "..." else rawSummary
+        } else if (hasText) {
+            "Summary for '$docTitle' ($docCategory): ${ocrText.trim().take(180)}"
         } else {
-            "This notice outlines official directives regarding '$docTitle' from $authority. Please review the actionable tasks and comply with stated dates."
+            "Not mentioned in the notice (unreadable or empty file; no text could be extracted)."
         }
 
-        val tamilExplanation = if (hasText) {
-            "இந்த ஆவணம் $authority வெளியிட்ட அதிகாரப்பூர்வ $docCategory ஆகும்: '$docTitle'. $documentSummarySnippet இதில் தெரிவிக்கப்பட்டுள்ள விவரங்களின்படி, உரிய காலத்திற்குள் தேவையான பணிகளை மேற்கொள்ளுமாறு கேட்டுக்கொள்ளப்படுகிறீர்கள்."
+        val tamilExplanation = if (hasText && shortBody.isNotBlank()) {
+            "சுருக்கம் ($authority): '$docTitle' - $shortBody"
         } else {
-            "இந்த ஆவணம் $authority வெளியிட்ட அதிகாரப்பூர்வ அறிவிப்பாகும்: '$docTitle'. இதில் தெரிவிக்கப்பட்டுள்ள விவரங்களை கவனித்து குறித்த காலத்திற்குள் செயல்படவும்."
+            "சுருக்கம்: $authority வெளியிட்ட '$docTitle' ($docCategory) ஆவணம்."
         }
 
         // =========================================================================
@@ -399,22 +438,27 @@ object DocumentAnalysisSession {
         val detectedChecklist = extractRequiredDocumentChecklist(rawLines)
 
         if (actionLines.isNotEmpty()) {
-            // EXTRACT TASKS DIRECTLY FROM REAL DOCUMENT SENTENCES
             actionLines.take(4).forEachIndexed { idx, line ->
                 val taskTitle = line.take(45).let { if (it.length == 45) "$it..." else it }
                 val taskDate = extractedDates.getOrNull(idx) ?: detectedDate
+                val taskDateMeta = if (taskDate.isNotBlank()) parseDateMeta(taskDate) else DateMeta("", "", "")
+                val taskDateTime = when {
+                    taskDate.isNotBlank() && !detectedTime.isNullOrBlank() -> "$taskDate • $detectedTime"
+                    taskDate.isNotBlank() -> taskDate
+                    else -> ""
+                }
                 val smartPriority = detectSmartPriority(line, ocrText, idx)
 
                 actions.add(
                     ActionTask(
                         title = taskTitle,
                         description = line,
-                        dateTime = if (taskDate.contains("•")) taskDate else "$taskDate • $detectedTime",
-                        dateNum = taskDate.filter { it.isDigit() }.take(2).ifBlank { "${15 + idx * 3}" },
-                        dateMonth = "NOV",
-                        daysLeft = "${3 + idx * 2} days left",
+                        dateTime = taskDateTime,
+                        dateNum = taskDateMeta.dateNum,
+                        dateMonth = taskDateMeta.dateMonth,
+                        daysLeft = taskDateMeta.daysLeft,
                         priorityText = smartPriority,
-                        statusText = "Extracted from notice",
+                        statusText = if (taskDateTime.isNotBlank()) "Extracted from notice" else "No deadline in file",
                         quote = "\"$line\"",
                         category = docCategory,
                         checklistItems = detectedChecklist,
@@ -424,86 +468,59 @@ object DocumentAnalysisSession {
                 tamilActions.add("ஆவணத்தில் குறிப்பிடப்பட்டுள்ள பணி: $taskTitle")
                 sourceSnippets.add("\"$line\"")
             }
-        } else {
-            // Contextual tasks dynamically tailored to this exact document and category
+        } else if (hasText) {
+            val deadlineNote = if (hasDeadline) " before $primaryDeadline" else ""
             when {
                 docCategory.contains("Fee") -> {
                     actions.add(
                         ActionTask(
                             title = "Complete fee payment for $docTitle",
-                            description = "Settle outstanding fee balance through student portal or bank clearance before $primaryDeadline.",
+                            description = "Settle fee balance through portal or office$deadlineNote.",
                             dateTime = primaryDeadline,
-                            dateNum = "25",
-                            dateMonth = "NOV",
-                            daysLeft = "5 days left",
+                            dateNum = primaryDateMeta.dateNum,
+                            dateMonth = primaryDateMeta.dateMonth,
+                            daysLeft = primaryDateMeta.daysLeft,
                             priorityText = "High",
-                            statusText = "Verified deadline",
-                            quote = "\"Pay fees before cut-off date to avoid penalty...\"",
-                            category = "Finance"
+                            statusText = if (hasDeadline) "Deadline in file" else "No deadline in file",
+                            quote = "\"Complete fee payment as instructed\"",
+                            category = "Finance",
+                            documentTitle = docTitle
                         )
                     )
-                    tamilActions.add("கட்டணத்தை ஆன்லைனில் குறித்த தேதிக்குள் செலுத்துங்கள்")
-                    actions.add(
-                        ActionTask(
-                            title = "Download fee payment acknowledgment receipt",
-                            description = "Retain official transaction proof and submit copy to department office.",
-                            dateTime = primaryDeadline,
-                            dateNum = "26",
-                            dateMonth = "NOV",
-                            daysLeft = "6 days left",
-                            priorityText = "Medium",
-                            statusText = "Suggested step",
-                            quote = "\"Retain payment receipt for records...\"",
-                            category = "Finance"
-                        )
-                    )
-                    tamilActions.add("கட்டண ரசீதை பதிவிறக்கம் செய்து பாதுகாக்கவும்")
+                    tamilActions.add("கட்டணத்தை உரிய முறையில் செலுத்துங்கள்")
                 }
                 docCategory.contains("Exam") -> {
                     actions.add(
                         ActionTask(
                             title = "Verify exam schedule for $docTitle",
-                            description = "Confirm registered paper codes, exam dates, and hall ticket eligibility on portal.",
+                            description = "Confirm registered paper codes and schedule$deadlineNote.",
                             dateTime = primaryDeadline,
-                            dateNum = "20",
-                            dateMonth = "NOV",
-                            daysLeft = "4 days left",
+                            dateNum = primaryDateMeta.dateNum,
+                            dateMonth = primaryDateMeta.dateMonth,
+                            daysLeft = primaryDateMeta.daysLeft,
                             priorityText = "High",
-                            statusText = "Verified deadline",
-                            quote = "\"Verify course codes and schedule...\"",
-                            category = "Academic"
+                            statusText = if (hasDeadline) "Deadline in file" else "No deadline in file",
+                            quote = "\"Verify course codes and schedule\"",
+                            category = "Academic",
+                            documentTitle = docTitle
                         )
                     )
                     tamilActions.add("தேர்வு அட்டவணை மற்றும் பாடங்களை சரிபார்க்கவும்")
-                    actions.add(
-                        ActionTask(
-                            title = "Download official hall ticket",
-                            description = "Access portal and print hall pass before reporting to examination center.",
-                            dateTime = primaryDeadline,
-                            dateNum = "22",
-                            dateMonth = "NOV",
-                            daysLeft = "6 days left",
-                            priorityText = "High",
-                            statusText = "Required step",
-                            quote = "\"Hall tickets accessible on portal...\"",
-                            category = "Academic"
-                        )
-                    )
-                    tamilActions.add("ஹால் டிக்கெட்டை பதிவிறக்கம் செய்யவும்")
                 }
                 docCategory.contains("Holiday") -> {
                     actions.add(
                         ActionTask(
-                            title = "Note holiday closure and reopening dates",
-                            description = "$authority will remain closed as stated. Note the scheduled date of academic resumption.",
+                            title = "Note holiday closure details",
+                            description = "$authority circular regarding schedule and reopening dates.",
                             dateTime = primaryDeadline,
-                            dateNum = "14",
-                            dateMonth = "NOV",
-                            daysLeft = "3 days left",
+                            dateNum = primaryDateMeta.dateNum,
+                            dateMonth = primaryDateMeta.dateMonth,
+                            daysLeft = primaryDateMeta.daysLeft,
                             priorityText = "Medium",
-                            statusText = "Notice schedule",
-                            quote = "\"Institution will remain closed on specified dates...\"",
-                            category = "General"
+                            statusText = if (hasDeadline) "Deadline in file" else "No deadline in file",
+                            quote = "\"Note closure and resumption dates\"",
+                            category = "General",
+                            documentTitle = docTitle
                         )
                     )
                     tamilActions.add("விடுமுறை மற்றும் மறுதிறப்பு தேதிகளை குறித்துக்கொள்ளவும்")
@@ -511,68 +528,56 @@ object DocumentAnalysisSession {
                 else -> {
                     actions.add(
                         ActionTask(
-                            title = "Review instructions for $docTitle",
-                            description = "Carefully examine directives issued by $authority regarding '$docTitle' and note key procedures.",
+                            title = "Review key points in $docTitle",
+                            description = "Review directives issued by $authority$deadlineNote.",
                             dateTime = primaryDeadline,
-                            dateNum = "20",
-                            dateMonth = "NOV",
-                            daysLeft = "5 days left",
-                            priorityText = "High",
-                            statusText = "Notice directive",
-                            quote = "\"All concerned to review and comply...\"",
-                            category = docCategory
-                        )
-                    )
-                    tamilActions.add("அறிவிப்பில் உள்ள விதிமுறைகளை மதிப்பாய்வு செய்யவும்")
-                    actions.add(
-                        ActionTask(
-                            title = "Submit required compliance to $authority",
-                            description = "Report to $authority or complete requisite online submission before $primaryDeadline.",
-                            dateTime = primaryDeadline,
-                            dateNum = "22",
-                            dateMonth = "NOV",
-                            daysLeft = "7 days left",
+                            dateNum = primaryDateMeta.dateNum,
+                            dateMonth = primaryDateMeta.dateMonth,
+                            daysLeft = primaryDateMeta.daysLeft,
                             priorityText = "Medium",
-                            statusText = "Required action",
-                            quote = "\"Comply before final cut-off date...\"",
-                            category = docCategory
+                            statusText = if (hasDeadline) "Deadline in file" else "No deadline in file",
+                            quote = "\"Review document instructions\"",
+                            category = docCategory,
+                            documentTitle = docTitle
                         )
                     )
-                    tamilActions.add("தேவையான ஒப்புதல் அல்லது ஆவணத்தை சமர்ப்பிக்கவும்")
+                    tamilActions.add("ஆவணத்தில் உள்ள முக்கிய விவரங்களை மதிப்பாய்வு செய்யவும்")
                 }
             }
         }
 
         val whatDoINeedToDoList = actions.map { it.title }
-        val byWhenShouldIDoItText = "By $primaryDeadline (${actions.firstOrNull()?.daysLeft ?: "Due Soon"})"
+        val byWhenShouldIDoItText = if (hasDeadline) {
+            if (primaryDateMeta.daysLeft.isNotBlank()) "By $primaryDeadline (${primaryDateMeta.daysLeft})" else "By $primaryDeadline"
+        } else {
+            ""
+        }
 
-        // Actual OCR raw text
         val displayRawText = if (hasText) ocrText else """
 $authority
-OFFICIAL DIRECTIVE: $docTitle
-Reference Code: $detectedRef | Timeline: $primaryDeadline
+DOCUMENT: $docTitle
+Reference Code: $detectedRef
 
-1. PURPOSE & SCOPE
-This document outlines official directives regarding '$docTitle'.
-All stated timelines are to be adhered to by concerned individuals.
+SUMMARY
+$whatIsItAbout
 
-2. TIMELINE & DELIVERABLES
-- Deadline: $primaryDeadline
-- Compliance Check: Departmental Administration
-
-3. ACTIONS REQUIRED
+ACTIONS
 ${actions.mapIndexed { i, a -> "${i + 1}. ${a.title}: ${a.description}" }.joinToString("\n")}
-
-Authorized by: $authority
         """.trimIndent()
+
+        val keySummaryText = if (hasDeadline) {
+            "$whatIsItAbout (Deadline: $primaryDeadline)"
+        } else {
+            whatIsItAbout
+        }
 
         return NoticeAnalysisResult(
             documentTitle = docTitle,
             category = docCategory,
             simpleExplanation = whatIsItAbout,
-            keySummary = "Contains ${actions.size} actionable tasks with deadline on $primaryDeadline.",
+            keySummary = keySummaryText,
             primaryDeadline = primaryDeadline,
-            daysRemaining = actions.firstOrNull()?.daysLeft ?: "Due Soon",
+            daysRemaining = primaryDateMeta.daysLeft,
             issuingAuthority = authority,
             referenceNumber = detectedRef,
             rawOcrText = displayRawText,
@@ -586,6 +591,61 @@ Authorized by: $authority
             requiredDocuments = detectedChecklist,
             expiryDate = detectedDate
         )
+    }
+
+    private data class DateMeta(val dateNum: String, val dateMonth: String, val daysLeft: String)
+
+    private fun parseDateMeta(rawDate: String): DateMeta {
+        val cleaned = rawDate.replace(Regex("""(\d+)(st|nd|rd|th)\b""", RegexOption.IGNORE_CASE), "$1")
+            .replace(",", " ")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+        if (cleaned.isBlank()) return DateMeta("", "", "")
+
+        val patterns = listOf(
+            "dd MMM yyyy", "dd MMMM yyyy", "MMM dd yyyy", "MMMM dd yyyy",
+            "yyyy-MM-dd", "dd/MM/yyyy", "dd-MM-yyyy", "dd.MM.yyyy"
+        )
+        var parsedDate: java.util.Date? = null
+        for (p in patterns) {
+            try {
+                val sdf = java.text.SimpleDateFormat(p, Locale.US)
+                sdf.isLenient = false
+                parsedDate = sdf.parse(cleaned)
+                if (parsedDate != null) break
+            } catch (_: Exception) {}
+        }
+
+        if (parsedDate != null) {
+            val nowCal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val targetCal = java.util.Calendar.getInstance().apply {
+                time = parsedDate
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val diffDays = ((targetCal.timeInMillis - nowCal.timeInMillis) / (1000L * 60 * 60 * 24)).toInt()
+            val daysLeft = when {
+                diffDays < 0 -> "Past deadline"
+                diffDays == 0 -> "Due today"
+                diffDays == 1 -> "1 day left"
+                else -> "$diffDays days left"
+            }
+            val dayNum = String.format(Locale.US, "%02d", targetCal.get(java.util.Calendar.DAY_OF_MONTH))
+            val monthStr = java.text.SimpleDateFormat("MMM", Locale.US).format(parsedDate).uppercase(Locale.US)
+            return DateMeta(dayNum, monthStr, daysLeft)
+        }
+
+        val dayMatch = Regex("""\b(\d{1,2})\b""").find(cleaned)?.groupValues?.getOrNull(1)?.padStart(2, '0') ?: ""
+        val monthMatch = Regex("""\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b""", RegexOption.IGNORE_CASE)
+            .find(cleaned)?.value?.take(3)?.uppercase(Locale.US) ?: ""
+        return DateMeta(dayMatch, monthMatch, if (dayMatch.isNotBlank()) "Scheduled" else "")
     }
 
     private fun detectSmartPriority(line: String, ocrFullText: String, index: Int = 0): String {
@@ -622,11 +682,6 @@ Authorized by: $authority
             }
         }
 
-        if (checklist.isEmpty()) {
-            checklist.add("Identification Proof")
-            checklist.add("Original Document / Printed Notice")
-            checklist.add("Relevant Supporting Records")
-        }
-        return checklist.take(4)
+        return checklist.take(6)
     }
 }

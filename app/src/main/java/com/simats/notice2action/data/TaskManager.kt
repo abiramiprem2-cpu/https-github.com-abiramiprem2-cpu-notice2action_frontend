@@ -13,6 +13,7 @@ import java.util.UUID
 object TaskManager {
     private const val PREF_NAME = "notice2action_tasks_pref"
     private const val KEY_TASKS_PREFIX = "saved_tasks_json_"
+    private const val KEY_DELETED_TASKS_PREFIX = "deleted_tasks_json_"
 
     val tasks = mutableStateListOf<ActionTask>()
     private var initializedForUserId: Int = -1
@@ -22,6 +23,48 @@ object TaskManager {
     }
 
     private fun prefsKeyForUser(userId: Int): String = "$KEY_TASKS_PREFIX$userId"
+    private fun deletedKeyForUser(userId: Int): String = "$KEY_DELETED_TASKS_PREFIX$userId"
+
+    private fun getDeletedTaskIds(context: Context, userId: Int = resolveUserId(context)): Set<String> {
+        if (userId <= 0) return emptySet()
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(deletedKeyForUser(userId), null) ?: return emptySet()
+        return try {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i).trim()
+                    if (id.isNotEmpty()) add(id)
+                }
+            }
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun markTaskDeleted(context: Context, taskId: String) {
+        val userId = resolveUserId(context)
+        if (userId <= 0 || taskId.isBlank()) return
+        val updated = (getDeletedTaskIds(context, userId) + taskId.trim()).distinct()
+        val arr = JSONArray().apply { updated.forEach { put(it) } }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(deletedKeyForUser(userId), arr.toString())
+            .commit()
+    }
+
+    private fun unmarkTaskDeleted(context: Context, taskId: String) {
+        val userId = resolveUserId(context)
+        if (userId <= 0 || taskId.isBlank()) return
+        val existing = getDeletedTaskIds(context, userId)
+        if (taskId.trim() !in existing) return
+        val remaining = existing.filterNot { it == taskId.trim() }
+        val arr = JSONArray().apply { remaining.forEach { put(it) } }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(deletedKeyForUser(userId), arr.toString())
+            .commit()
+    }
 
     fun init(context: Context, forceReload: Boolean = false) {
         val userId = resolveUserId(context)
@@ -39,12 +82,17 @@ object TaskManager {
         tasks.clear()
 
         if (!jsonStr.isNullOrBlank()) {
+            val deletedTaskIds = getDeletedTaskIds(context, userId)
             try {
                 val array = JSONArray(jsonStr)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
                     val parsed = parseTaskFromJson(obj)
-                    if (parsed.id != "task_init_1" && parsed.id != "task_init_2") {
+                    if (parsed.id != "task_init_1" &&
+                        parsed.id != "task_init_2" &&
+                        parsed.id !in deletedTaskIds &&
+                        !DocumentManager.isDocumentDeleted(context, parsed.documentTitle)
+                    ) {
                         tasks.add(parsed)
                     }
                 }
@@ -67,6 +115,7 @@ object TaskManager {
         }
         val existingIndex = tasks.indexOfFirst { it.id == task.id || it.title.equals(task.title, ignoreCase = true) }
         val enrichedTask = if (task.documentTitle.isBlank()) task.copy(documentTitle = documentTitle) else task
+        unmarkTaskDeleted(context, enrichedTask.id)
 
         if (existingIndex != -1) {
             tasks[existingIndex] = enrichedTask
@@ -76,8 +125,13 @@ object TaskManager {
 
         saveToPrefs(context)
 
-        // Automatically create reminder
-        ReminderManager.addFromActionTask(enrichedTask, documentTitle, context = context)
+        // Automatically create reminder ONLY when the task has an actual deadline in the file
+        if (enrichedTask.dateTime.isNotBlank() &&
+            !enrichedTask.dateTime.equals("Refer notice instructions", ignoreCase = true) &&
+            !enrichedTask.dateTime.equals("Upcoming", ignoreCase = true)
+        ) {
+            ReminderManager.addFromActionTask(enrichedTask, documentTitle, context = context)
+        }
 
         // Asynchronously save to backend
         if (userId > 0) {
@@ -135,11 +189,12 @@ object TaskManager {
     }
 
     fun deleteTask(context: Context, taskId: String) {
-        val task = tasks.find { it.id == taskId }
-        if (task != null) {
-            tasks.remove(task)
+        val matching = tasks.filter { it.id == taskId }
+        if (matching.isNotEmpty()) {
+            tasks.removeAll { it.id == taskId }
+            markTaskDeleted(context, taskId)
             saveToPrefs(context)
-            ReminderManager.removeReminder(task.id, context)
+            ReminderManager.removeReminder(taskId, context)
 
             CoroutineScope(Dispatchers.IO).launch {
                 try {
@@ -150,7 +205,55 @@ object TaskManager {
         }
     }
 
+    fun deleteTasksForDocument(context: Context, documentTitle: String) {
+        val matching = tasks.filter { it.documentTitle.equals(documentTitle, ignoreCase = true) }
+        if (matching.isNotEmpty()) {
+            val removedIds = matching.map { it.id }
+            tasks.removeAll { it.documentTitle.equals(documentTitle, ignoreCase = true) }
+            removedIds.forEach { taskId ->
+                markTaskDeleted(context, taskId)
+                ReminderManager.removeReminder(taskId, context)
+            }
+            saveToPrefs(context)
+
+            CoroutineScope(Dispatchers.IO).launch {
+                removedIds.forEach { taskId ->
+                    try {
+                        val body = JSONObject().apply { put("task_id", taskId) }
+                        ApiClient.postJson("tasks/delete_task.php", body)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        ReminderManager.removeRemindersForDocument(documentTitle, context)
+    }
+
     fun getPendingTasks(): List<ActionTask> = tasks.filter { !it.isCompleted }
+
+    fun getChecklistStates(context: Context, taskId: String, size: Int): List<Boolean> {
+        if (size <= 0) return emptyList()
+        val userId = resolveUserId(context)
+        if (userId <= 0) return List(size) { false }
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString("checklist_states_${userId}_$taskId", null)
+        if (raw.isNullOrBlank()) return List(size) { false }
+        return try {
+            val arr = JSONArray(raw)
+            List(size) { idx -> idx < arr.length() && arr.optBoolean(idx, false) }
+        } catch (_: Exception) {
+            List(size) { false }
+        }
+    }
+
+    fun saveChecklistStates(context: Context, taskId: String, states: List<Boolean>) {
+        val userId = resolveUserId(context)
+        if (userId <= 0) return
+        val arr = JSONArray().apply { states.forEach { put(it) } }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("checklist_states_${userId}_$taskId", arr.toString())
+            .commit()
+    }
 
     fun getCompletedTasks(): List<ActionTask> = tasks.filter { it.isCompleted }
 
@@ -190,7 +293,7 @@ object TaskManager {
                 }
                 array.put(obj)
             }
-            prefs.edit().putString(prefsKeyForUser(userId), array.toString()).apply()
+            prefs.edit().putString(prefsKeyForUser(userId), array.toString()).commit()
         } catch (_: Exception) {}
     }
 
@@ -210,9 +313,9 @@ object TaskManager {
             title = obj.optString("title", ""),
             description = obj.optString("description", ""),
             dateTime = obj.optString("dateTime", ""),
-            dateNum = obj.optString("dateNum", "20"),
-            dateMonth = obj.optString("dateMonth", "NOV"),
-            daysLeft = obj.optString("daysLeft", "Due Soon"),
+            dateNum = obj.optString("dateNum", ""),
+            dateMonth = obj.optString("dateMonth", ""),
+            daysLeft = obj.optString("daysLeft", ""),
             priorityText = obj.optString("priorityText", obj.optString("priority", "High")),
             statusText = obj.optString("statusText", if (isComp) "Completed" else "Pending"),
             quote = obj.optString("quote", ""),
@@ -241,9 +344,13 @@ object TaskManager {
                     }
                     withContext(Dispatchers.Main) {
                         if (resolveUserId(context) != userId) return@withContext
+                        val deletedTaskIds = getDeletedTaskIds(context, userId)
                         var addedAny = false
                         for (parsed in fetched) {
-                            if (tasks.none { it.id == parsed.id }) {
+                            if (parsed.id !in deletedTaskIds &&
+                                !DocumentManager.isDocumentDeleted(context, parsed.documentTitle) &&
+                                tasks.none { it.id == parsed.id }
+                            ) {
                                 tasks.add(parsed)
                                 addedAny = true
                             }

@@ -75,11 +75,6 @@ object VoiceCommandHandler {
             return VoiceCommandResult.Navigate(AppScreen.PROFILE, "Opening Profile...")
         }
 
-        if (clean.contains("groups") || clean.contains("my groups") || clean.contains("view groups")) {
-            onNavigate(AppScreen.YOUR_GROUPS)
-            return VoiceCommandResult.Navigate(AppScreen.YOUR_GROUPS, "Opening your groups...")
-        }
-
         if (clean.contains("settings") || clean.contains("privacy") || clean.contains("open settings")) {
             onNavigate(AppScreen.SETTINGS_PRIVACY)
             return VoiceCommandResult.Navigate(AppScreen.SETTINGS_PRIVACY, "Opening Settings...")
