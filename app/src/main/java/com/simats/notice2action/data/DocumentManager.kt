@@ -234,6 +234,10 @@ object DocumentManager {
                         })
                     }
                     put("actions", actionsArr)
+
+                    val reqDocsArr = JSONArray()
+                    doc.requiredDocuments.forEach { reqDocsArr.put(it) }
+                    put("required_documents", reqDocsArr)
                 }
                 array.put(obj)
             }
@@ -267,6 +271,15 @@ object DocumentManager {
             }
         }
 
+        val reqDocsList = mutableListOf<String>()
+        val reqDocsArr = obj.optJSONArray("required_documents")
+        if (reqDocsArr != null) {
+            for (k in 0 until reqDocsArr.length()) {
+                val item = reqDocsArr.optString(k).trim()
+                if (item.isNotEmpty()) reqDocsList.add(item)
+            }
+        }
+
         return NoticeAnalysisResult(
             documentTitle = obj.optString("documentTitle", "Notice Document"),
             category = obj.optString("category", "Academic"),
@@ -283,6 +296,7 @@ object DocumentManager {
             referenceNumber = obj.optString("referenceNumber", "REF-2026"),
             rawOcrText = obj.optString("rawOcrText", ""),
             actions = actionsList,
+            requiredDocuments = reqDocsList,
             tamilExplanation = obj.optString("tamilExplanation", ""),
             expiryDate = obj.optString("expiryDate", "")
         )

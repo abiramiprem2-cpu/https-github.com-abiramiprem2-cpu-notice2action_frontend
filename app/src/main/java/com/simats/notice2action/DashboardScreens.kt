@@ -49,7 +49,9 @@ fun DashboardScreen(
     onMyDocumentsClicked: () -> Unit = {},
     onTasksClicked: () -> Unit = {},
     onCalendarClicked: () -> Unit = {},
-    onVoiceAssistantClicked: () -> Unit = {}
+    onVoiceAssistantClicked: () -> Unit = {},
+    onMultiDocHubClicked: () -> Unit = {},
+    onDocumentChartsClicked: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val savedUser = remember { SessionManager.getSavedUser(context) }
@@ -360,6 +362,59 @@ fun DashboardScreen(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppThemeManager.textColor
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Additive Multi-Document AI Hub & Charts Quick Access
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .shadow(2.dp, RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0F766E), RoundedCornerShape(14.dp))
+                            .clickable { onMultiDocHubClicked() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Smart Multi-Doc AI",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Medical • Bank • Insurance • Legal",
+                                fontSize = 10.sp,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .shadow(2.dp, RoundedCornerShape(14.dp))
+                            .background(AppThemeManager.cardColor, RoundedCornerShape(14.dp))
+                            .clickable { onDocumentChartsClicked() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Charts & Compare",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppThemeManager.textColor
+                            )
+                            Text(
+                                text = "Insights & History",
+                                fontSize = 10.sp,
+                                color = AppThemeManager.subTextColor
                             )
                         }
                     }

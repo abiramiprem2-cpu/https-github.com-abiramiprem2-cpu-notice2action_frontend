@@ -33,7 +33,8 @@ object ApiClient {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "application/json")
-                    connectTimeout = 4000
+                    setRequestProperty("X-Tunnel-Skip-AntiPhishing-Page", "true")
+                    connectTimeout = 2500
                     readTimeout = 7000
                     doOutput = true
                 }
@@ -52,10 +53,8 @@ object ApiClient {
                 val responseJson = try {
                     JSONObject(responseText.trim())
                 } catch (e: Exception) {
-                    JSONObject().apply {
-                        put("success", false)
-                        put("message", if (responseText.isNotBlank()) responseText else "Server returned status $statusCode")
-                    }
+                    lastException = Exception("Non-JSON response from $baseUrl (HTTP $statusCode)")
+                    continue
                 }
 
                 ApiConfig.BASE_URL = baseUrl
@@ -85,7 +84,8 @@ object ApiClient {
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/json")
-                    connectTimeout = 4000
+                    setRequestProperty("X-Tunnel-Skip-AntiPhishing-Page", "true")
+                    connectTimeout = 2500
                     readTimeout = 7000
                 }
 
@@ -98,10 +98,8 @@ object ApiClient {
                 val responseJson = try {
                     JSONObject(responseText.trim())
                 } catch (e: Exception) {
-                    JSONObject().apply {
-                        put("success", false)
-                        put("message", if (responseText.isNotBlank()) responseText else "Server returned status $statusCode")
-                    }
+                    lastException = Exception("Non-JSON response from $baseUrl (HTTP $statusCode)")
+                    continue
                 }
 
                 ApiConfig.BASE_URL = baseUrl

@@ -13,9 +13,12 @@ import androidx.compose.runtime.setValue
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.util.Locale
+import java.util.zip.ZipInputStream
 import kotlin.coroutines.resume
 
 data class ActionTask(
@@ -56,7 +59,8 @@ data class NoticeAnalysisResult(
     val tamilActions: List<String> = emptyList(),
     val sourceSnippets: List<String> = emptyList(),
     val requiredDocuments: List<String> = emptyList(),
-    val expiryDate: String = ""
+    val expiryDate: String = "",
+    val aiEngine: String = "On-Device AI"
 )
 
 object DocumentAnalysisSession {
@@ -102,7 +106,15 @@ object DocumentAnalysisSession {
         analysisProgress = 0.65f
         analysisStatus = "AI analyzing document meaning & actionable tasks..."
 
-        val result = synthesizeAnalysis(extractedText, fallbackTitle)
+        val localResult = synthesizeAnalysis(extractedText, fallbackTitle)
+
+        analysisProgress = 0.85f
+        analysisStatus = "Enhancing explanation with Python AI via PHP..."
+        val result = if (extractedText.isNotBlank()) {
+            enrichWithPythonBackend(localResult, extractedText)
+        } else {
+            localResult
+        }
 
         analysisProgress = 1.0f
         analysisStatus = "Analysis complete!"
@@ -126,11 +138,60 @@ object DocumentAnalysisSession {
         return result
     }
 
-    private suspend fun extractTextFromUriOrBitmap(
+    private suspend fun enrichWithPythonBackend(
+        local: NoticeAnalysisResult,
+        rawText: String
+    ): NoticeAnalysisResult {
+        return try {
+            val body = org.json.JSONObject().apply {
+                put("document_title", local.documentTitle)
+                put("document_text", rawText.take(25000))
+            }
+            val (_, json) = ApiClient.postJson("ai/analyze_notice.php", body)
+            if (!json.optBoolean("success", false)) return local
+
+            val pyAbout = json.optString("what_is_it_about", "").trim()
+            val pyTamil = json.optString("tamil_explanation", "").trim()
+            val pyDeadline = json.optString("primary_deadline", "").trim()
+
+            val pyReqDocs = mutableListOf<String>()
+            val reqArr = json.optJSONArray("required_documents")
+            if (reqArr != null) {
+                for (i in 0 until reqArr.length()) {
+                    val item = reqArr.optString(i, "").trim()
+                    if (item.isNotBlank()) pyReqDocs.add(item)
+                }
+            }
+            val mergedDocs = (local.requiredDocuments + pyReqDocs).distinct().take(6)
+
+            val pyTamilActions = mutableListOf<String>()
+            val taArr = json.optJSONArray("tamil_actions")
+            if (taArr != null) {
+                for (i in 0 until taArr.length()) {
+                    val item = taArr.optString(i, "").trim()
+                    if (item.isNotBlank()) pyTamilActions.add(item)
+                }
+            }
+
+            local.copy(
+                simpleExplanation = pyAbout.ifBlank { local.simpleExplanation },
+                whatIsItAbout = pyAbout.ifBlank { local.whatIsItAbout },
+                tamilExplanation = pyTamil.ifBlank { local.tamilExplanation },
+                primaryDeadline = local.primaryDeadline.ifBlank { pyDeadline },
+                requiredDocuments = mergedDocs,
+                tamilActions = pyTamilActions.ifEmpty { local.tamilActions },
+                aiEngine = "Python AI via PHP"
+            )
+        } catch (_: Exception) {
+            local
+        }
+    }
+
+    suspend fun extractTextFromUriOrBitmap(
         context: Context,
         bitmap: Bitmap?,
         uri: Uri?
-    ): String {
+    ): String = withContext(Dispatchers.IO) {
         if (uri != null) {
             val mime = try { context.contentResolver.getType(uri) ?: "" } catch (_: Exception) { "" }
             val uriStr = uri.toString()
@@ -139,11 +200,21 @@ object DocumentAnalysisSession {
             if (mime.startsWith("text/") || uriStr.endsWith(".txt", true)) {
                 try {
                     val txt = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    if (!txt.isNullOrBlank()) return txt
+                    if (!txt.isNullOrBlank()) return@withContext txt
                 } catch (_: Throwable) {}
             }
 
-            // 2. PDF files: OCR up to first 3 pages
+            // 1b. DOCX files (extract text from word/document.xml)
+            val isDocx = mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+                uriStr.endsWith(".docx", true)
+            if (isDocx) {
+                try {
+                    val docText = extractDocxText(context, uri)
+                    if (docText.isNotBlank()) return@withContext docText
+                } catch (_: Throwable) {}
+            }
+
+            // 2. PDF files: OCR all pages (up to 50) with opaque white background and bitmap recycling
             val isPdf = mime == "application/pdf" || uriStr.endsWith(".pdf", true)
             if (isPdf) {
                 try {
@@ -151,24 +222,37 @@ object DocumentAnalysisSession {
                     if (pfd != null) {
                         val renderer = PdfRenderer(pfd)
                         val pageTexts = mutableListOf<String>()
-                        val maxPages = renderer.pageCount.coerceAtMost(3)
+                        val maxPages = renderer.pageCount.coerceAtMost(50)
                         for (pageIdx in 0 until maxPages) {
+                            withContext(Dispatchers.Main) {
+                                analysisStatus = if (maxPages > 1) {
+                                    "Reading PDF page ${pageIdx + 1} of $maxPages..."
+                                } else {
+                                    "Reading PDF document using on-device OCR..."
+                                }
+                                analysisProgress = 0.20f + (0.40f * (pageIdx + 1).toFloat() / maxPages.coerceAtLeast(1))
+                            }
                             val page = renderer.openPage(pageIdx)
-                            val scale = 2f
+                            val scale = if (maxPages > 10) 1.5f else 2f
                             val bmp = Bitmap.createBitmap(
-                                (page.width * scale).toInt(),
-                                (page.height * scale).toInt(),
+                                (page.width * scale).toInt().coerceAtLeast(1),
+                                (page.height * scale).toInt().coerceAtLeast(1),
                                 Bitmap.Config.ARGB_8888
                             )
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            page.close()
-                            val text = runMlKitOcr(InputImage.fromBitmap(bmp, 0))
-                            if (text.isNotBlank()) pageTexts.add(text)
+                            try {
+                                bmp.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                page.close()
+                                val text = runMlKitOcr(InputImage.fromBitmap(bmp, 0))
+                                if (text.isNotBlank()) pageTexts.add(text)
+                            } finally {
+                                bmp.recycle()
+                            }
                         }
                         renderer.close()
                         pfd.close()
                         if (pageTexts.isNotEmpty()) {
-                            return pageTexts.joinToString("\n")
+                            return@withContext pageTexts.joinToString("\n")
                         }
                     }
                 } catch (_: Throwable) {}
@@ -177,7 +261,7 @@ object DocumentAnalysisSession {
             // 3. Image via EXIF-aware InputImage.fromFilePath
             try {
                 val imgText = runMlKitOcr(InputImage.fromFilePath(context, uri))
-                if (imgText.isNotBlank()) return imgText
+                if (imgText.isNotBlank()) return@withContext imgText
             } catch (_: Throwable) {}
 
             // 4. Stream decode fallback
@@ -189,14 +273,44 @@ object DocumentAnalysisSession {
                 }
                 if (decodedBmp != null) {
                     val text = runMlKitOcr(InputImage.fromBitmap(decodedBmp!!, 0))
-                    if (text.isNotBlank()) return text
+                    if (text.isNotBlank()) return@withContext text
                 }
             } catch (_: Throwable) {}
         }
 
         // 5. Fallback to in-memory bitmap (camera capture)
         if (bitmap != null) {
-            return runMlKitOcr(InputImage.fromBitmap(bitmap, 0))
+            return@withContext runMlKitOcr(InputImage.fromBitmap(bitmap, 0))
+        }
+        return@withContext ""
+    }
+
+    private fun extractDocxText(context: Context, uri: Uri): String {
+        context.contentResolver.openInputStream(uri)?.use { rawStream ->
+            ZipInputStream(rawStream).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (entry.name == "word/document.xml") {
+                        val xml = zip.bufferedReader().readText()
+                        val withBreaks = xml
+                            .replace(Regex("</w:p>"), "\n")
+                            .replace(Regex("<w:br[^>]*/>"), "\n")
+                            .replace(Regex("<w:tab[^>]*/>"), " ")
+                        val plain = withBreaks
+                            .replace(Regex("<[^>]+>"), "")
+                            .replace("&amp;", "&")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">")
+                            .replace("&quot;", "\"")
+                            .replace("&apos;", "'")
+                        return plain.lines()
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .joinToString("\n")
+                    }
+                    entry = zip.nextEntry
+                }
+            }
         }
         return ""
     }
@@ -304,6 +418,12 @@ object DocumentAnalysisSession {
         // =========================================================================
         val lowerText = (ocrText + " " + titleHint).lowercase()
         val docCategory = when {
+            lowerText.contains("patient") || lowerText.contains("diagnosis") || lowerText.contains("hemoglobin") ||
+            lowerText.contains("cholesterol") || lowerText.contains("glucose") || lowerText.contains("blood test") ||
+            lowerText.contains("lab report") || lowerText.contains("pathology") || lowerText.contains("radiology") ||
+            lowerText.contains("ecg") || lowerText.contains("mri") || lowerText.contains("x-ray") ||
+            lowerText.contains("prescription") || lowerText.contains("physician") -> "Medical & Lab Report"
+
             lowerText.contains("fee") || lowerText.contains("tuition") || lowerText.contains("dues") ||
             lowerText.contains("bill") || lowerText.contains("invoice") || lowerText.contains("receipt") ||
             lowerText.contains("fine") || lowerText.contains("arrears") || lowerText.contains("challan") ||
@@ -344,6 +464,10 @@ object DocumentAnalysisSession {
             """\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*)\b""",
             RegexOption.IGNORE_CASE
         )
+        val shortMonthFirstRegex = Regex(
+            """\b((?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?)\b""",
+            RegexOption.IGNORE_CASE
+        )
         val numericDateRegex = Regex("""\b(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\b""")
         val isoDateRegex = Regex("""\b(\d{4}-\d{1,2}-\d{1,2})\b""")
         val timeRegex = Regex("""\b(\d{1,2}(?::\d{2})?\s*(?:AM|PM|am|pm))\b""")
@@ -353,7 +477,8 @@ object DocumentAnalysisSession {
             altDateRegex.findAll(ocrText).map { it.value.trim() }.toList() +
             isoDateRegex.findAll(ocrText).map { it.value.trim() }.toList() +
             numericDateRegex.findAll(ocrText).map { it.value.trim() }.toList() +
-            shortMonthDayRegex.findAll(ocrText).map { it.value.trim() }.toList()
+            shortMonthDayRegex.findAll(ocrText).map { it.value.trim() }.toList() +
+            shortMonthFirstRegex.findAll(ocrText).map { it.value.trim() }.toList()
         ).distinct()
 
         val hasDeadline = extractedDates.isNotEmpty()
@@ -367,83 +492,152 @@ object DocumentAnalysisSession {
         val primaryDateMeta = if (hasDeadline) parseDateMeta(detectedDate) else DateMeta("", "", "")
 
         // =========================================================================
-        // 6. SYNTHESIZE SHORT SUMMARY FROM ACTUAL DOCUMENT SENTENCES
+        // 6. SIMPLIFY REPORT INTO UNDERSTANDABLE LANGUAGE & SIMPLE NOTES
         // =========================================================================
-        val informativeLines = rawLines.filter { l ->
+        val sentenceCandidates = rawLines
+            .flatMap { it.split(Regex("""(?<=[.!?])\s+""")) }
+            .map { it.trim() }
+            .filter { it.length >= 10 }
+            .ifEmpty { rawLines }
+
+        val informativeLines = sentenceCandidates.filter { l ->
             val low = l.lowercase()
-            l.length in 18..180 &&
+            l.length in 10..280 &&
             !low.startsWith("tel") && !low.startsWith("phone") &&
             !low.startsWith("email") && !low.startsWith("www.") &&
             !low.startsWith("http") && !low.startsWith("ref")
         }
 
-        val coreContentSentences = informativeLines.filter { l ->
-            val low = l.lowercase()
-            low.contains("hereby") || low.contains("inform") || low.contains("notif") ||
-                low.contains("request") || low.contains("direct") || low.contains("conduct") ||
-                low.contains("attend") || low.contains("submit") || low.contains("pay") ||
-                low.contains("schedul") || low.contains("regard") || low.contains("held on") ||
-                low.contains("closed") || low.contains("holiday") || low.contains("deadline") ||
-                low.contains("fee") || low.contains("exam")
-        }.take(2)
+        val highSignalKeywords = listOf(
+            "hereby", "inform", "notif", "request", "direct", "conduct",
+            "attend", "submit", "pay", "schedul", "regard", "held on",
+            "closed", "holiday", "deadline", "fee", "exam", "summary",
+            "conclusion", "impression", "finding", "result", "recommend",
+            "advis", "elevated", "abnormal", "normal", "follow-up", "follow up",
+            "test", "report", "eligib", "requir", "must", "should"
+        )
 
-        val chosenSnippet = when {
-            coreContentSentences.isNotEmpty() -> coreContentSentences.joinToString(". ")
-            informativeLines.isNotEmpty() -> informativeLines.take(2).joinToString(". ")
-            rawLines.isNotEmpty() -> rawLines.take(2).joinToString(". ")
-            else -> ""
-        }.replace("..", ".").trim()
-
-        val shortBody = if (chosenSnippet.length > 200) {
-            chosenSnippet.take(197).trimEnd() + "..."
-        } else {
-            chosenSnippet
+        val scoredSummaryCandidates = informativeLines.mapIndexed { idx, line ->
+            val low = line.lowercase()
+            var score = highSignalKeywords.count { low.contains(it) } * 2
+            if (idx < 5) score += 1
+            if (line.length in 25..180) score += 1
+            Triple(idx, line, score)
         }
 
-        val whatIsItAbout = if (hasText && shortBody.isNotBlank()) {
-            val prefix = if (authority != "Administrative Office") "$authority — " else ""
-            val rawSummary = "$prefix$shortBody"
-            if (rawSummary.length > 240) rawSummary.take(237).trimEnd() + "..." else rawSummary
+        val chosenPoints = mutableListOf<String>()
+        val seenNorm = mutableSetOf<String>()
+        // Pick top-scoring points across early/middle/late sections of >10-page reports (1 per bucket, then overall top)
+        val bucketCount = if (informativeLines.size > 15) 4 else 1
+        val bucketSize = (informativeLines.size + bucketCount - 1) / bucketCount.coerceAtLeast(1)
+        val bucketTop = (0 until bucketCount).mapNotNull { b ->
+            val start = b * bucketSize
+            val end = ((b + 1) * bucketSize).coerceAtMost(scoredSummaryCandidates.size)
+            scoredSummaryCandidates.subList(start, end)
+                .filter { it.third > 0 }
+                .maxByOrNull { it.third }
+        }
+        val prioritizedPool = (bucketTop + scoredSummaryCandidates.filter { it.third > 0 }.sortedByDescending { it.third })
+        for ((_, rawSentence, _) in prioritizedPool) {
+            if (chosenPoints.size >= 5) break
+            val simple = simplifyToPlainLanguage(rawSentence)
+            val norm = simple.lowercase().take(45)
+            if (simple.length >= 10 && seenNorm.add(norm)) {
+                chosenPoints.add(simple)
+            }
+        }
+
+        if (chosenPoints.isEmpty()) {
+            informativeLines.take(3).forEach { line ->
+                val simple = simplifyToPlainLanguage(line)
+                val norm = simple.lowercase().take(45)
+                if (simple.isNotBlank() && seenNorm.add(norm)) chosenPoints.add(simple)
+            }
+        }
+        if (chosenPoints.isEmpty() && rawLines.isNotEmpty()) {
+            rawLines.take(2).forEach { line ->
+                val simple = simplifyToPlainLanguage(line)
+                if (simple.isNotBlank()) chosenPoints.add(simple)
+            }
+        }
+
+        val distinctPoints = chosenPoints.take(5)
+        val joinedSimpleNotes = distinctPoints.joinToString("\n") { "• $it" }
+        val shortBody = distinctPoints.take(2).joinToString(". ").replace("..", ".").trim()
+
+        val whatIsItAbout = if (hasText && joinedSimpleNotes.isNotBlank()) {
+            val header = if (authority != "Administrative Office") {
+                "Simple Note ($authority — $docTitle):"
+            } else {
+                "Simple Note ($docTitle):"
+            }
+            val fullNote = "$header\n$joinedSimpleNotes"
+            if (fullNote.length > 760) fullNote.take(757).trimEnd() + "..." else fullNote
         } else if (hasText) {
-            "Summary for '$docTitle' ($docCategory): ${ocrText.trim().take(180)}"
+            "Simple Note for '$docTitle' ($docCategory): ${simplifyToPlainLanguage(ocrText.trim().take(220))}"
         } else {
             "Not mentioned in the notice (unreadable or empty file; no text could be extracted)."
         }
 
-        val tamilExplanation = if (hasText && shortBody.isNotBlank()) {
-            "சுருக்கம் ($authority): '$docTitle' - $shortBody"
-        } else {
-            "சுருக்கம்: $authority வெளியிட்ட '$docTitle' ($docCategory) ஆவணம்."
-        }
+        val detectedChecklist = extractRequiredDocumentChecklist(rawLines)
+
+        val tamilExplanation = buildTamilSimpleNote(
+            hasText = hasText,
+            docTitle = docTitle,
+            docCategory = docCategory,
+            authority = authority,
+            points = distinctPoints,
+            primaryDeadline = primaryDeadline,
+            daysRemaining = primaryDateMeta.daysLeft,
+            requiredDocs = detectedChecklist
+        )
 
         // =========================================================================
-        // 7. EXTRACT ACTIONABLE TASKS FROM ACTUAL DOCUMENT TEXT
+        // 7. EXTRACT ACTIONABLE TASKS & REPORT RECOMMENDATIONS (DEADLINE + NON-DEADLINE)
         // =========================================================================
         val actionVerbs = listOf(
             "submit", "pay", "upload", "register", "attend", "verify", "download",
             "fill", "apply", "check", "report", "send", "collect", "bring",
             "complete", "confirm", "review", "meet", "contact", "inform", "note",
-            "visit", "ensure", "clear", "forward", "present", "remit", "deposit"
+            "visit", "ensure", "clear", "forward", "present", "remit", "deposit",
+            "undergo", "consult", "monitor", "repeat", "retest", "schedule",
+            "book", "renew", "update", "fix", "repair", "replace", "rectify",
+            "avoid", "follow", "maintain", "carry"
+        )
+        val actionPhrases = listOf(
+            "get a ", "get the ", "get your ", "get tested", "get checked",
+            "blood test", "lab test", "diagnostic test", "take the test",
+            "follow-up", "follow up", "checkup", "check-up",
+            "recommended", "advised to", "suggested to", "need to", "required to",
+            "must ", "should ", "take medication", "take medicine"
         )
 
-        val actionLines = rawLines.filter { line ->
+        val actionLines = sentenceCandidates.filter { line ->
             val low = line.lowercase()
-            actionVerbs.any { verb -> low.contains(verb) } &&
-            line.length in 15..150
-        }
+            line.length in 8..280 && (
+                actionVerbs.any { verb -> Regex("""\b${Regex.escape(verb)}\b""").containsMatchIn(low) } ||
+                    actionPhrases.any { phrase -> low.contains(phrase) }
+                )
+        }.distinctBy { it.lowercase().take(50) }
 
         val actions = mutableListOf<ActionTask>()
         val tamilActions = mutableListOf<String>()
         val sourceSnippets = mutableListOf<String>()
-        val detectedChecklist = extractRequiredDocumentChecklist(rawLines)
 
         if (actionLines.isNotEmpty()) {
-            actionLines.take(4).forEachIndexed { idx, line ->
-                val taskTitle = line.take(45).let { if (it.length == 45) "$it..." else it }
-                val taskDate = extractedDates.getOrNull(idx) ?: detectedDate
+            actionLines.take(6).forEachIndexed { idx, line ->
+                val cleanLine = simplifyToPlainLanguage(line)
+                val taskTitle = cleanLine.take(55).let { if (it.length == 55) "$it..." else it }
+                val lineDate = extractedDates.firstOrNull { line.contains(it, ignoreCase = true) }
+                val isDeadlineAction = line.lowercase().let {
+                    it.contains("before") || it.contains("deadline") || it.contains("submit") ||
+                        it.contains("pay") || it.contains("last date") || it.contains("due")
+                }
+                val taskDate = lineDate ?: if (isDeadlineAction) detectedDate else ""
                 val taskDateMeta = if (taskDate.isNotBlank()) parseDateMeta(taskDate) else DateMeta("", "", "")
                 val taskDateTime = when {
-                    taskDate.isNotBlank() && !detectedTime.isNullOrBlank() -> "$taskDate • $detectedTime"
+                    taskDate.isNotBlank() && !detectedTime.isNullOrBlank() && lineDate != null -> "$taskDate • $detectedTime"
+                    taskDate.isNotBlank() && isDeadlineAction && !detectedTime.isNullOrBlank() -> "$taskDate • $detectedTime"
                     taskDate.isNotBlank() -> taskDate
                     else -> ""
                 }
@@ -452,20 +646,20 @@ object DocumentAnalysisSession {
                 actions.add(
                     ActionTask(
                         title = taskTitle,
-                        description = line,
+                        description = cleanLine,
                         dateTime = taskDateTime,
                         dateNum = taskDateMeta.dateNum,
                         dateMonth = taskDateMeta.dateMonth,
                         daysLeft = taskDateMeta.daysLeft,
                         priorityText = smartPriority,
-                        statusText = if (taskDateTime.isNotBlank()) "Extracted from notice" else "No deadline in file",
+                        statusText = if (taskDateTime.isNotBlank()) "Extracted from notice" else "Action / Recommendation from report",
                         quote = "\"$line\"",
                         category = docCategory,
                         checklistItems = detectedChecklist,
                         documentTitle = docTitle
                     )
                 )
-                tamilActions.add("ஆவணத்தில் குறிப்பிடப்பட்டுள்ள பணி: $taskTitle")
+                tamilActions.add(buildTamilActionText(cleanLine, taskDateTime))
                 sourceSnippets.add("\"$line\"")
             }
         } else if (hasText) {
@@ -593,6 +787,137 @@ ${actions.mapIndexed { i, a -> "${i + 1}. ${a.title}: ${a.description}" }.joinTo
         )
     }
 
+    private fun translateCategoryToTamil(category: String): String = when {
+        category.contains("Medical") -> "மருத்துவ / ஆய்வக அறிக்கை"
+        category.contains("Fee") -> "கட்டண விவரம் & நிலுவை"
+        category.contains("Exam") -> "தேர்வு & அட்டவணை"
+        category.contains("Admission") -> "சேர்க்கை & பதிவு"
+        category.contains("Holiday") -> "விடுமுறை & சுற்றறிக்கை"
+        category.contains("Project") -> "கல்வித் திட்டம் & நிகழ்வு"
+        category.contains("Placement") -> "வேலைவாய்ப்பு & நேர்காணல்"
+        else -> "அதிகாரப்பூர்வ அறிவிப்பு"
+    }
+
+    private fun translateDaysLeftToTamil(daysLeft: String): String = when {
+        daysLeft.equals("Past deadline", true) -> "காலாவதியானது"
+        daysLeft.equals("Due today", true) -> "இன்றே கடைசி நாள்"
+        daysLeft.equals("1 day left", true) -> "1 நாள் மீதம்"
+        daysLeft.contains("days left", true) -> daysLeft.replace("days left", "நாட்கள் மீதம்", ignoreCase = true)
+        else -> daysLeft
+    }
+
+    private fun translateTextToTamil(text: String): String {
+        val phraseMap = listOf(
+            Regex("""\bfinal-year students\b|\bfinal year students\b""", RegexOption.IGNORE_CASE) to "இறுதி ஆண்டு மாணவர்கள்",
+            Regex("""\ball students\b""", RegexOption.IGNORE_CASE) to "அனைத்து மாணவர்களும்",
+            Regex("""\bstudents\b""", RegexOption.IGNORE_CASE) to "மாணவர்கள்",
+            Regex("""\bpatients\b|\bpatient\b""", RegexOption.IGNORE_CASE) to "நோயாளி",
+            Regex("""\bexamination fee\b|\bexam fee\b""", RegexOption.IGNORE_CASE) to "தேர்வுக் கட்டணம்",
+            Regex("""\btuition fee\b""", RegexOption.IGNORE_CASE) to "கல்விக் கட்டணம்",
+            Regex("""\bfee receipt\b""", RegexOption.IGNORE_CASE) to "கட்டண ரசீது",
+            Regex("""\bfee\b""", RegexOption.IGNORE_CASE) to "கட்டணம்",
+            Regex("""\bblood glucose\b|\bglucose\b""", RegexOption.IGNORE_CASE) to "இரத்த சர்க்கரை அளவு",
+            Regex("""\bblood test\b""", RegexOption.IGNORE_CASE) to "இரத்தப் பரிசோதனை",
+            Regex("""\blab test\b""", RegexOption.IGNORE_CASE) to "ஆய்வகப் பரிசோதனை",
+            Regex("""\belevated above normal range\b|\belevated\b""", RegexOption.IGNORE_CASE) to "இயல்பை விட அதிகமாக உள்ளது",
+            Regex("""\bnormal range\b""", RegexOption.IGNORE_CASE) to "இயல்பான அளவு",
+            Regex("""\bfollow-up review\b|\bfollow-up\b|\bfollow up\b""", RegexOption.IGNORE_CASE) to "தொடர் பரிசோதனை",
+            Regex("""\bconsult your physician\b|\bconsult your doctor\b|\bconsult\b""", RegexOption.IGNORE_CASE) to "மருத்துவரை அணுகவும்",
+            Regex("""\bapplication form\b""", RegexOption.IGNORE_CASE) to "விண்ணப்பப் படிவம்",
+            Regex("""\bhall ticket\b|\badmit card\b""", RegexOption.IGNORE_CASE) to "ஹால் டிக்கெட்",
+            Regex("""\baadhaar\b|\baadhar\b""", RegexOption.IGNORE_CASE) to "ஆதார் அட்டை",
+            Regex("""\bid proof\b|\bidentity card\b""", RegexOption.IGNORE_CASE) to "அடையாள அட்டை",
+            Regex("""\bpassport size photograph\b|\bphotograph\b|\bphoto\b""", RegexOption.IGNORE_CASE) to "புகைப்படம்",
+            Regex("""\breceipt\b""", RegexOption.IGNORE_CASE) to "ரசீது",
+            Regex("""\bon or before\b|\bbefore\b""", RegexOption.IGNORE_CASE) to "முன்பாக",
+            Regex("""\blast date\b|\bdeadline\b""", RegexOption.IGNORE_CASE) to "கடைசி தேதி",
+            Regex("""\bsubmit\b""", RegexOption.IGNORE_CASE) to "சமர்ப்பிக்கவும்",
+            Regex("""\bpay\b""", RegexOption.IGNORE_CASE) to "செலுத்தவும்",
+            Regex("""\bupload\b""", RegexOption.IGNORE_CASE) to "பதிவேற்றவும்",
+            Regex("""\bregister\b""", RegexOption.IGNORE_CASE) to "பதிவு செய்யவும்",
+            Regex("""\battend\b""", RegexOption.IGNORE_CASE) to "கலந்து கொள்ளவும்",
+            Regex("""\bverify\b""", RegexOption.IGNORE_CASE) to "சரிபார்க்கவும்",
+            Regex("""\bdownload\b""", RegexOption.IGNORE_CASE) to "பதிவிறக்கவும்",
+            Regex("""\bbring\b|\bcarry\b""", RegexOption.IGNORE_CASE) to "எடுத்துச் செல்லவும்",
+            Regex("""\brecommended\b|\badvised\b""", RegexOption.IGNORE_CASE) to "பரிந்துரைக்கப்படுகிறது",
+            Regex("""\bfor verification\b""", RegexOption.IGNORE_CASE) to "சரிபார்ப்பிற்காக",
+            Regex("""\bfor confirmation\b""", RegexOption.IGNORE_CASE) to "உறுதிப்படுத்தலுக்காக"
+        )
+        var out = text
+        for ((regex, ta) in phraseMap) {
+            out = regex.replace(out, ta)
+        }
+        return out.replace(Regex("""\s{2,}"""), " ").trim()
+    }
+
+    private fun buildTamilSimpleNote(
+        hasText: Boolean,
+        docTitle: String,
+        docCategory: String,
+        authority: String,
+        points: List<String>,
+        primaryDeadline: String,
+        daysRemaining: String,
+        requiredDocs: List<String>
+    ): String {
+        if (!hasText) {
+            return "அறிவிப்பில் குறிப்பிடப்படவில்லை (கோப்பு தெளிவாக இல்லை அல்லது உரை பிரித்தெடுக்க முடியவில்லை)."
+        }
+        val taCategory = translateCategoryToTamil(docCategory)
+        val sb = StringBuilder()
+        sb.append("எளிய குறிப்பு ($taCategory): '$docTitle'\n")
+        if (authority.isNotBlank() && authority != "Administrative Office") {
+            sb.append("வெளியிட்டவர்: $authority\n")
+        }
+        if (points.isNotEmpty()) {
+            points.take(4).forEach { pt ->
+                sb.append("• ${translateTextToTamil(pt)}\n")
+            }
+        }
+        if (primaryDeadline.isNotBlank()) {
+            val taDays = translateDaysLeftToTamil(daysRemaining)
+            val suffix = if (taDays.isNotBlank()) " ($taDays)" else ""
+            sb.append("கடைசி தேதி: $primaryDeadline$suffix\n")
+        }
+        if (requiredDocs.isNotEmpty()) {
+            val taDocs = requiredDocs.joinToString(", ") { translateTextToTamil(it) }
+            sb.append("தேவையான ஆவணங்கள்: $taDocs")
+        }
+        return sb.toString().trim()
+    }
+
+    private fun buildTamilActionText(actionLine: String, dateTime: String): String {
+        val translated = translateTextToTamil(actionLine)
+        return if (dateTime.isNotBlank()) {
+            "$translated (கடைசி தேதி: $dateTime)"
+        } else {
+            translated
+        }
+    }
+
+    private fun simplifyToPlainLanguage(text: String): String {
+        val replacements = listOf(
+            Regex("""\bare hereby informed(?: that)?\b""", RegexOption.IGNORE_CASE) to "should note:",
+            Regex("""\bis hereby notified(?: that)?\b""", RegexOption.IGNORE_CASE) to "notes:",
+            Regex("""\bhereby\b""", RegexOption.IGNORE_CASE) to "",
+            Regex("""\bin accordance with\b""", RegexOption.IGNORE_CASE) to "following",
+            Regex("""\bprior to\b""", RegexOption.IGNORE_CASE) to "before",
+            Regex("""\bsubsequent to\b""", RegexOption.IGNORE_CASE) to "after",
+            Regex("""\baforementioned\b""", RegexOption.IGNORE_CASE) to "above",
+            Regex("""\bcommence\b""", RegexOption.IGNORE_CASE) to "start",
+            Regex("""\bremit\b""", RegexOption.IGNORE_CASE) to "pay",
+            Regex("""\bmandatory\b""", RegexOption.IGNORE_CASE) to "required",
+            Regex("""\bexpedite\b""", RegexOption.IGNORE_CASE) to "complete quickly",
+            Regex("""\bundergo\b""", RegexOption.IGNORE_CASE) to "get",
+            Regex("""\bconsult with\b""", RegexOption.IGNORE_CASE) to "consult"
+        )
+        var out = text.trim()
+        for ((pattern, repl) in replacements) {
+            out = pattern.replace(out, repl)
+        }
+        return out.replace(Regex("""\s{2,}"""), " ").trim().trimStart(':', '-', '•').trim()
+    }
+
     private data class DateMeta(val dateNum: String, val dateMonth: String, val daysLeft: String)
 
     private fun parseDateMeta(rawDate: String): DateMeta {
@@ -665,12 +990,15 @@ ${actions.mapIndexed { i, a -> "${i + 1}. ${a.title}: ${a.description}" }.joinTo
     private fun extractRequiredDocumentChecklist(rawLines: List<String>): List<String> {
         val checklist = mutableListOf<String>()
         val docKeywords = listOf(
-            "ID Proof / Identity Proof" to listOf("id proof", "identity", "voter id", "aadhaar", "pan card", "passport"),
+            "ID Proof / Identity Card" to listOf("id proof", "id card", "student id", "identity", "voter id", "aadhaar", "aadhar", "pan card", "passport"),
             "Original Notice / Bill Copy" to listOf("original", "copy of notice", "bill", "invoice", "receipt", "challan"),
-            "Payment / Fee Receipt" to listOf("fee receipt", "payment proof", "counterfoil", "bank statement"),
+            "Payment / Fee Receipt" to listOf("fee receipt", "payment proof", "counterfoil", "bank statement", "transaction receipt"),
             "Passport Size Photograph" to listOf("photo", "photograph", "passport size"),
-            "Educational Certificates" to listOf("marksheet", "degree", "diploma", "certificate"),
-            "Completed Application Form" to listOf("application form", "filled form", "annexure", "declaration")
+            "Educational Certificates / Marksheet" to listOf("marksheet", "mark sheet", "degree", "diploma", "certificate", "transcript", "transfer certificate", "bonafide"),
+            "Completed Application / Consent Form" to listOf("application form", "filled form", "annexure", "declaration", "consent form", "undertaking"),
+            "Hall Ticket / Admit Card" to listOf("hall ticket", "admit card"),
+            "No Objection Certificate (NOC)" to listOf("no objection", "noc"),
+            "Resume / CV" to listOf("resume", "curriculum vitae", "cv")
         )
 
         for (line in rawLines) {

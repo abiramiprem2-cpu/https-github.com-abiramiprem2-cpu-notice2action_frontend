@@ -35,6 +35,15 @@ class DocumentAnalysisEndToEndTest {
 
         val feeAnswer = NoticeAiAssistant.answerQuestion("What is the fee?", result)
         assertTrue(feeAnswer.contains("1500"))
+
+        val docsAnswer = NoticeAiAssistant.answerQuestion("What documents should I bring?", result)
+        assertTrue(docsAnswer.contains("ID Proof", ignoreCase = true))
+
+        val freeFormAnswer = NoticeAiAssistant.answerQuestion("Is this for final year students?", result)
+        assertTrue(freeFormAnswer.contains("final-year", ignoreCase = true))
+
+        val missingAnswer = NoticeAiAssistant.answerQuestion("Is parking free?", result)
+        assertEquals("Not mentioned in the notice.", missingAnswer)
     }
 
     @Test
@@ -74,5 +83,34 @@ class DocumentAnalysisEndToEndTest {
         assertTrue(result.simpleExplanation.contains("Not mentioned in the notice"))
         assertTrue(result.actions.isEmpty())
         assertFalse(result.primaryDeadline.isNotBlank())
+    }
+
+    @Test
+    fun longReport_simplifiesIntoSimpleNoteAndExtractsNonDeadlineActions() {
+        val fillerPages = (1..12).joinToString("\n") { p ->
+            "Page $p\nSection $p observations: Routine laboratory parameters remained within standard reference ranges during observation."
+        }
+        val longReport = """
+            City Diagnostic Hospital
+            Subject: Annual Health & Metabolic Screening Report
+            $fillerPages
+            Impression: Blood glucose levels are elevated above normal range.
+            Patients are hereby informed that fasting blood glucose test is recommended for confirmation.
+            Get a repeat HbA1c blood test and consult your physician for dietary guidance.
+            Follow-up review is advised after 2 weeks.
+        """.trimIndent()
+
+        val result = DocumentAnalysisSession.synthesizeAnalysis(longReport, "health_report_12pages.pdf")
+
+        assertEquals("Medical & Lab Report", result.category)
+        assertTrue(result.simpleExplanation.startsWith("Simple Note"))
+        assertTrue(result.simpleExplanation.contains("•"))
+        assertTrue(result.simpleExplanation.contains("glucose", ignoreCase = true))
+        assertFalse(result.simpleExplanation.contains("hereby informed", ignoreCase = true))
+        assertTrue(result.actions.any { it.description.contains("blood test", ignoreCase = true) })
+        assertTrue(result.actions.any { it.description.contains("Follow-up", ignoreCase = true) || it.description.contains("consult", ignoreCase = true) })
+        assertTrue(result.tamilExplanation.contains("எளிய குறிப்பு"))
+        assertTrue(result.tamilExplanation.contains("இரத்த"))
+        assertTrue(result.tamilActions.any { it.contains("இரத்தப் பரிசோதனை") || it.contains("மருத்துவரை அணுகவும்") })
     }
 }

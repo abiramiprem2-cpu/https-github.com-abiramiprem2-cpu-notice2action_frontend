@@ -135,8 +135,11 @@ class MainActivity : ComponentActivity() {
                         AppScreen.PUBLISH_NOTICE -> {
                             currentScreen = AppScreen.GROUP_DETAILS
                         }
-                        AppScreen.CALENDAR, AppScreen.MY_DOCUMENTS, AppScreen.MY_TASKS, AppScreen.REMINDERS, AppScreen.PROFILE, AppScreen.YOUR_GROUPS -> {
+                        AppScreen.CALENDAR, AppScreen.MY_DOCUMENTS, AppScreen.MY_TASKS, AppScreen.REMINDERS, AppScreen.PROFILE, AppScreen.YOUR_GROUPS, AppScreen.SMART_DOCUMENT_HUB -> {
                             currentScreen = AppScreen.MAIN
+                        }
+                        AppScreen.DOCUMENT_INSIGHTS_CHARTS -> {
+                            currentScreen = AppScreen.SMART_DOCUMENT_HUB
                         }
                     }
                 }
@@ -266,7 +269,9 @@ class MainActivity : ComponentActivity() {
                                 onMyDocumentsClicked = { currentScreen = AppScreen.MY_DOCUMENTS },
                                 onTasksClicked = { currentScreen = AppScreen.MY_TASKS },
                                 onCalendarClicked = { currentScreen = AppScreen.CALENDAR },
-                                onVoiceAssistantClicked = { showVoiceAssistant = true }
+                                onVoiceAssistantClicked = { showVoiceAssistant = true },
+                                onMultiDocHubClicked = { currentScreen = AppScreen.SMART_DOCUMENT_HUB },
+                                onDocumentChartsClicked = { currentScreen = AppScreen.DOCUMENT_INSIGHTS_CHARTS }
                             )
                         }
                         AppScreen.SCAN_DOCUMENT -> {
@@ -444,6 +449,17 @@ class MainActivity : ComponentActivity() {
                         AppScreen.PUBLISH_NOTICE -> {
                             PublishNoticeScreen(
                                 onBackClicked = { currentScreen = AppScreen.GROUP_DETAILS }
+                            )
+                        }
+                        AppScreen.SMART_DOCUMENT_HUB -> {
+                            SmartDocumentHubScreen(
+                                onBackClicked = { currentScreen = AppScreen.MAIN },
+                                onOpenChartsClicked = { currentScreen = AppScreen.DOCUMENT_INSIGHTS_CHARTS }
+                            )
+                        }
+                        AppScreen.DOCUMENT_INSIGHTS_CHARTS -> {
+                            DocumentInsightsChartsScreen(
+                                onBackClicked = { currentScreen = AppScreen.SMART_DOCUMENT_HUB }
                             )
                         }
                     }

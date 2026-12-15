@@ -304,7 +304,9 @@ export function NoticeAnalysisPage() {
                         : 'What is this document about?'}
                     </h3>
                     <p className="text-xs font-medium text-blue-600 dark:text-blue-400">
-                      {explanationLang === 'ta' ? 'AI எளிய விளக்கம்' : 'AI Simple Explanation'}
+                      {explanationLang === 'ta'
+                        ? `AI எளிய விளக்கம் • ${analysisDraft.aiEngine || 'On-Device AI'}`
+                        : `AI Simple Explanation • ${analysisDraft.aiEngine || 'On-Device AI'}`}
                     </p>
                   </div>
                 </div>
@@ -364,6 +366,21 @@ export function NoticeAnalysisPage() {
                 </div>
                 <Badge variant="primary">{analysisDraft.actions.length} Identified</Badge>
               </div>
+
+              {analysisDraft.requiredDocuments.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 dark:border-amber-900/60 dark:bg-amber-950/30">
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                    Required Documents in This Notice
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {analysisDraft.requiredDocuments.map((docName) => (
+                      <Badge key={docName} variant="warning">
+                        {docName}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-3">
                 {analysisDraft.actions.map((action, idx) => {

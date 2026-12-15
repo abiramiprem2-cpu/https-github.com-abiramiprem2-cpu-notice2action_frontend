@@ -178,6 +178,7 @@ fun ScanDocumentScreen(
     var isTorchOn by remember { mutableStateOf(false) }
     var isFrontCamera by remember { mutableStateOf(false) }
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var capturedUri by remember { mutableStateOf<Uri?>(null) }
     var isCapturing by remember { mutableStateOf(false) }
     var flashBlink by remember { mutableStateOf(false) }
 
@@ -190,6 +191,8 @@ fun ScanDocumentScreen(
                     val bmp = BitmapFactory.decodeStream(inputStream)
                     if (bmp != null) {
                         capturedBitmap = bmp
+                        capturedUri = it
+                        DocumentAnalysisSession.reset()
                         ActiveDocumentSession.setDocument(
                             uri = it,
                             bitmap = bmp,
@@ -229,6 +232,7 @@ fun ScanDocumentScreen(
                     try {
                         val bitmap = BitmapFactory.decodeFile(photoFile.absolutePath)
                         capturedBitmap = bitmap
+                        capturedUri = Uri.fromFile(photoFile)
                     } catch (e: Exception) {
                         Toast.makeText(context, "Failed to load captured photo", Toast.LENGTH_SHORT).show()
                     } finally {
@@ -555,6 +559,7 @@ fun ScanDocumentScreen(
                             OutlinedButton(
                                 onClick = {
                                     capturedBitmap = null
+                                    capturedUri = null
                                     flashBlink = false
                                 },
                                 modifier = Modifier
@@ -583,10 +588,11 @@ fun ScanDocumentScreen(
 
                             Button(
                                 onClick = {
+                                    DocumentAnalysisSession.reset()
                                     ActiveDocumentSession.setDocument(
-                                        uri = null,
+                                        uri = capturedUri,
                                         bitmap = capturedBitmap,
-                                        name = "scanned_notice_" + System.currentTimeMillis() + ".png",
+                                        name = "scanned_notice_" + System.currentTimeMillis() + ".jpg",
                                         sizeText = "Live Camera Scan",
                                         image = true
                                     )
@@ -811,6 +817,7 @@ fun UploadDocumentScreen(
                         if (renderer.pageCount > 0) {
                             val page = renderer.openPage(0)
                             val thumbBmp = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
+                            thumbBmp.eraseColor(android.graphics.Color.WHITE)
                             page.render(thumbBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             page.close()
                             bmp = thumbBmp
@@ -1390,6 +1397,7 @@ fun DocumentPreviewScreen(
                             (page.height * scale).toInt(),
                             Bitmap.Config.ARGB_8888
                         )
+                        bmp.eraseColor(android.graphics.Color.WHITE)
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         page.close()
                         pdfPreviewBitmap = bmp
@@ -1595,7 +1603,7 @@ fun DocumentPreviewScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (isOcrScanning) {
-                                        "Running on-device OCR (${(DocumentAnalysisSession.analysisProgress * 100).toInt()}%)..."
+                                        "${DocumentAnalysisSession.analysisStatus} (${(DocumentAnalysisSession.analysisProgress * 100).toInt()}%)"
                                     } else {
                                         "OCR ready: Converts notice into simple words & actions"
                                     },
@@ -2123,7 +2131,11 @@ fun NoticeDetailsScreen(
                                         color = Color(0xFF0F172A)
                                     )
                                     Text(
-                                        text = if (explanationLang == "ta") "AI எளிய விளக்கம்" else "AI Simple Explanation",
+                                        text = if (explanationLang == "ta") {
+                                            "AI எளிய விளக்கம் • ${analysis.aiEngine}"
+                                        } else {
+                                            "AI Simple Explanation • ${analysis.aiEngine}"
+                                        },
                                         fontSize = 11.sp,
                                         color = Color(0xFF2563EB),
                                         fontWeight = FontWeight.Medium
@@ -2303,6 +2315,47 @@ fun NoticeDetailsScreen(
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
+
+                        if (analysis.requiredDocuments.isNotEmpty()) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Color(0xFFFFFBEB),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFFFDE68A))
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = if (explanationLang == "ta") "தேவையான ஆவணங்கள்" else "REQUIRED DOCUMENTS IN THIS NOTICE",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF92400E),
+                                        letterSpacing = 0.5.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    analysis.requiredDocuments.forEach { docName ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(vertical = 2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Description,
+                                                contentDescription = null,
+                                                tint = Color(0xFFD97706),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = docName,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF78350F)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
 
                         // Action Tasks Checklist
                         analysis.actions.forEachIndexed { index, action ->
@@ -2723,7 +2776,7 @@ fun NoticeDetailsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             IconButton(
                                 onClick = {
-                                    if (userQuestion.isNotBlank()) {
+                                    if (userQuestion.isNotBlank() && !isAnswering) {
                                         answerNoticeQuestion(userQuestion)
                                     }
                                 },
@@ -2731,12 +2784,20 @@ fun NoticeDetailsScreen(
                                     .size(46.dp)
                                     .background(Color(0xFF9333EA), RoundedCornerShape(12.dp))
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Ask",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                if (isAnswering) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Ask",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -3463,7 +3524,9 @@ fun DocumentDetailsScreen(
     var pinError by remember { mutableStateOf(false) }
     var showResetOtpDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var showTamilExplanation by remember { mutableStateOf(false) }
+    var showTamilExplanation by remember {
+        mutableStateOf(LanguageManager.currentLanguage == "ta")
+    }
     var userQuestion by remember { mutableStateOf("") }
     var aiAnswer by remember { mutableStateOf<String?>(null) }
     var isAnswering by remember { mutableStateOf(false) }
@@ -3733,6 +3796,34 @@ fun DocumentDetailsScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    if (activeDoc.requiredDocuments.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Color(0xFFFFFBEB),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFDE68A))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = "Required Documents (${activeDoc.requiredDocuments.size})",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF92400E)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                activeDoc.requiredDocuments.forEach { docName ->
+                                    Text(
+                                        text = "• $docName",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF78350F),
+                                        modifier = Modifier.padding(vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+
                     // Extracted Action Checklist
                     if (activeDoc.actions.isNotEmpty()) {
                         Surface(
@@ -3884,7 +3975,7 @@ fun DocumentDetailsScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 IconButton(
                                     onClick = {
-                                        if (userQuestion.isNotBlank()) {
+                                        if (userQuestion.isNotBlank() && !isAnswering) {
                                             val q = userQuestion
                                             coroutineScope.launch {
                                                 isAnswering = true
@@ -3898,7 +3989,15 @@ fun DocumentDetailsScreen(
                                         .size(44.dp)
                                         .background(Color(0xFF7C3AED), RoundedCornerShape(10.dp))
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Ask", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    if (isAnswering) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            color = Color.White,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Ask", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
 

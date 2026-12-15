@@ -33,6 +33,7 @@ export interface NoticeAnalysisDraft {
   requiredDocuments: string[];
   expiryDate: string;
   isLocked: boolean;
+  aiEngine?: string;
 }
 
 const MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -260,6 +261,12 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
   const lowerText = `${trimmedOcr} ${titleHint}`.toLowerCase();
   let docCategory = 'Official Notice & Directive';
   if (
+    /patient|diagnosis|hemoglobin|cholesterol|glucose|blood test|lab report|pathology|radiology|ecg|mri|x-ray|prescription|physician/.test(
+      lowerText
+    )
+  ) {
+    docCategory = 'Medical & Lab Report';
+  } else if (
     /fee|tuition|dues|bill|invoice|receipt|fine|arrears|challan|payment/.test(lowerText)
   ) {
     docCategory = 'Official Fee Bill & Dues';
@@ -305,7 +312,34 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
       : detectedDate
     : '';
 
-  // 6. Synthesize Short Summary (EN & Tamil)
+  // 6. Simplify Report into Understandable Language & Simple Notes
+  const simplifyToPlainLanguage = (text: string): string => {
+    return text
+      .replace(/\bare hereby informed(?: that)?\b/gi, 'should note:')
+      .replace(/\bis hereby notified(?: that)?\b/gi, 'notes:')
+      .replace(/\bhereby\b/gi, '')
+      .replace(/\bin accordance with\b/gi, 'following')
+      .replace(/\bprior to\b/gi, 'before')
+      .replace(/\bsubsequent to\b/gi, 'after')
+      .replace(/\baforementioned\b/gi, 'above')
+      .replace(/\bcommence\b/gi, 'start')
+      .replace(/\bremit\b/gi, 'pay')
+      .replace(/\bmandatory\b/gi, 'required')
+      .replace(/\bexpedite\b/gi, 'complete quickly')
+      .replace(/\bundergo\b/gi, 'get')
+      .replace(/\bconsult with\b/gi, 'consult')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .replace(/^[:\-•\s]+/, '')
+      .trim();
+  };
+
+  const sentenceCandidates = rawLines
+    .flatMap((line) => line.split(/(?<=[.!?])\s+/))
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 10);
+  const effectiveCandidates = sentenceCandidates.length > 0 ? sentenceCandidates : rawLines;
+
   const contentKeywords = [
     'hereby',
     'inform',
@@ -324,12 +358,30 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
     'deadline',
     'fee',
     'exam',
+    'summary',
+    'conclusion',
+    'impression',
+    'finding',
+    'result',
+    'recommend',
+    'advis',
+    'elevated',
+    'abnormal',
+    'normal',
+    'follow-up',
+    'follow up',
+    'test',
+    'report',
+    'eligib',
+    'requir',
+    'must',
+    'should',
   ];
-  const informativeLines = rawLines.filter((l) => {
+  const informativeLines = effectiveCandidates.filter((l) => {
     const low = l.toLowerCase();
     return (
-      l.length >= 18 &&
-      l.length <= 180 &&
+      l.length >= 10 &&
+      l.length <= 280 &&
       !low.startsWith('tel') &&
       !low.startsWith('phone') &&
       !low.startsWith('email') &&
@@ -338,38 +390,145 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
       !low.startsWith('ref')
     );
   });
-  const coreSentences = informativeLines
-    .filter((l) => contentKeywords.some((k) => l.toLowerCase().includes(k)))
-    .slice(0, 2);
 
-  const chosenSnippet = (
-    coreSentences.length > 0
-      ? coreSentences.join('. ')
-      : informativeLines.length > 0
-        ? informativeLines.slice(0, 2).join('. ')
-        : rawLines.slice(0, 2).join('. ')
-  )
-    .replace(/\.\.+/g, '.')
-    .trim();
+  const scoredSummary = informativeLines.map((line, idx) => {
+    const low = line.toLowerCase();
+    let score = contentKeywords.filter((k) => low.includes(k)).length * 2;
+    if (idx < 5) score += 1;
+    if (line.length >= 25 && line.length <= 180) score += 1;
+    return { idx, line, score };
+  });
 
-  const shortBody =
-    chosenSnippet.length > 200 ? `${chosenSnippet.slice(0, 197).trimEnd()}...` : chosenSnippet;
+  const chosenPoints: string[] = [];
+  const seenNorm = new Set<string>();
+  const bucketCount = informativeLines.length > 15 ? 4 : 1;
+  const bucketSize = Math.max(1, Math.ceil(informativeLines.length / bucketCount));
+  const bucketTop: typeof scoredSummary = [];
+  for (let b = 0; b < bucketCount; b += 1) {
+    const top = scoredSummary
+      .slice(b * bucketSize, (b + 1) * bucketSize)
+      .filter((x) => x.score > 0)
+      .sort((a, bItem) => bItem.score - a.score)[0];
+    if (top) bucketTop.push(top);
+  }
+  const prioritizedPool = [
+    ...bucketTop,
+    ...scoredSummary.filter((x) => x.score > 0).sort((a, bItem) => bItem.score - a.score),
+  ];
+  for (const item of prioritizedPool) {
+    if (chosenPoints.length >= 5) break;
+    const simple = simplifyToPlainLanguage(item.line);
+    const norm = simple.toLowerCase().slice(0, 45);
+    if (simple.length >= 10 && !seenNorm.has(norm)) {
+      seenNorm.add(norm);
+      chosenPoints.push(simple);
+    }
+  }
+
+  if (chosenPoints.length === 0) {
+    informativeLines.slice(0, 3).forEach((line) => {
+      const simple = simplifyToPlainLanguage(line);
+      const norm = simple.toLowerCase().slice(0, 45);
+      if (simple && !seenNorm.has(norm)) {
+        seenNorm.add(norm);
+        chosenPoints.push(simple);
+      }
+    });
+  }
+  if (chosenPoints.length === 0 && rawLines.length > 0) {
+    rawLines.slice(0, 2).forEach((line) => {
+      const simple = simplifyToPlainLanguage(line);
+      if (simple) chosenPoints.push(simple);
+    });
+  }
+
+  const distinctPoints = chosenPoints.slice(0, 5);
+  const joinedSimpleNotes = distinctPoints.map((p) => `• ${p}`).join('\n');
 
   const whatIsItAbout =
-    hasText && shortBody
+    hasText && joinedSimpleNotes
       ? (() => {
-          const prefix = authority !== 'Administrative Office' ? `${authority} — ` : '';
-          const full = `${prefix}${shortBody}`;
-          return full.length > 240 ? `${full.slice(0, 237).trimEnd()}...` : full;
+          const header =
+            authority !== 'Administrative Office'
+              ? `Simple Note (${authority} — ${docTitle}):`
+              : `Simple Note (${docTitle}):`;
+          const full = `${header}\n${joinedSimpleNotes}`;
+          return full.length > 760 ? `${full.slice(0, 757).trimEnd()}...` : full;
         })()
-      : `Short summary for '${docTitle}' (${docCategory}) from ${authority}.`;
+      : `Simple Note for '${docTitle}' (${docCategory}) from ${authority}.`;
 
-  const tamilExplanation =
-    hasText && shortBody
-      ? `சுருக்கம் (${authority}): '${docTitle}' - ${shortBody}`
-      : `சுருக்கம்: ${authority} வெளியிட்ட '${docTitle}' (${docCategory}) ஆவணம்.`;
+  const detectedChecklist = extractRequiredDocumentChecklist(rawLines);
 
-  // 7. Extract Actionable Tasks
+  const translateCategoryToTamil = (cat: string): string => {
+    if (cat.includes('Medical')) return 'மருத்துவ / ஆய்வக அறிக்கை';
+    if (cat.includes('Fee')) return 'கட்டண விவரம் & நிலுவை';
+    if (cat.includes('Exam')) return 'தேர்வு & அட்டவணை';
+    if (cat.includes('Admission')) return 'சேர்க்கை & பதிவு';
+    if (cat.includes('Holiday')) return 'விடுமுறை & சுற்றறிக்கை';
+    if (cat.includes('Project')) return 'கல்வித் திட்டம் & நிகழ்வு';
+    if (cat.includes('Placement')) return 'வேலைவாய்ப்பு & நேர்காணல்';
+    return 'அதிகாரப்பூர்வ அறிவிப்பு';
+  };
+
+  const translateTextToTamil = (text: string): string => {
+    const phraseMap: Array<[RegExp, string]> = [
+      [/\bfinal-year students\b|\bfinal year students\b/gi, 'இறுதி ஆண்டு மாணவர்கள்'],
+      [/\ball students\b/gi, 'அனைத்து மாணவர்களும்'],
+      [/\bstudents\b/gi, 'மாணவர்கள்'],
+      [/\bpatients?\b/gi, 'நோயாளி'],
+      [/\bexamination fee\b|\bexam fee\b/gi, 'தேர்வுக் கட்டணம்'],
+      [/\btuition fee\b/gi, 'கல்விக் கட்டணம்'],
+      [/\bfee receipt\b/gi, 'கட்டண ரசீது'],
+      [/\bfee\b/gi, 'கட்டணம்'],
+      [/\bblood glucose\b|\bglucose\b/gi, 'இரத்த சர்க்கரை அளவு'],
+      [/\bblood test\b/gi, 'இரத்தப் பரிசோதனை'],
+      [/\blab test\b/gi, 'ஆய்வகப் பரிசோதனை'],
+      [/\belevated above normal range\b|\belevated\b/gi, 'இயல்பை விட அதிகமாக உள்ளது'],
+      [/\bnormal range\b/gi, 'இயல்பான அளவு'],
+      [/\bfollow-up review\b|\bfollow-up\b|\bfollow up\b/gi, 'தொடர் பரிசோதனை'],
+      [/\bconsult your physician\b|\bconsult your doctor\b|\bconsult\b/gi, 'மருத்துவரை அணுகவும்'],
+      [/\bapplication form\b/gi, 'விண்ணப்பப் படிவம்'],
+      [/\bhall ticket\b|\badmit card\b/gi, 'ஹால் டிக்கெட்'],
+      [/\baadhaar\b|\baadhar\b/gi, 'ஆதார் அட்டை'],
+      [/\bid proof\b|\bidentity card\b/gi, 'அடையாள அட்டை'],
+      [/\bpassport size photograph\b|\bphotograph\b|\bphoto\b/gi, 'புகைப்படம்'],
+      [/\breceipt\b/gi, 'ரசீது'],
+      [/\bon or before\b|\bbefore\b/gi, 'முன்பாக'],
+      [/\blast date\b|\bdeadline\b/gi, 'கடைசி தேதி'],
+      [/\bsubmit\b/gi, 'சமர்ப்பிக்கவும்'],
+      [/\bpay\b/gi, 'செலுத்தவும்'],
+      [/\bupload\b/gi, 'பதிவேற்றவும்'],
+      [/\bregister\b/gi, 'பதிவு செய்யவும்'],
+      [/\battend\b/gi, 'கலந்து கொள்ளவும்'],
+      [/\bverify\b/gi, 'சரிபார்க்கவும்'],
+      [/\bdownload\b/gi, 'பதிவிறக்கவும்'],
+      [/\bbring\b|\bcarry\b/gi, 'எடுத்துச் செல்லவும்'],
+      [/\brecommended\b|\badvised\b/gi, 'பரிந்துரைக்கப்படுகிறது'],
+      [/\bfor verification\b/gi, 'சரிபார்ப்பிற்காக'],
+      [/\bfor confirmation\b/gi, 'உறுதிப்படுத்தலுக்காக'],
+    ];
+    let out = text;
+    for (const [regex, ta] of phraseMap) {
+      out = out.replace(regex, ta);
+    }
+    return out.replace(/\s{2,}/g, ' ').trim();
+  };
+
+  const tamilExplanation = !hasText
+    ? 'அறிவிப்பில் குறிப்பிடப்படவில்லை (கோப்பு தெளிவாக இல்லை அல்லது உரை பிரித்தெடுக்க முடியவில்லை).'
+    : [
+        `எளிய குறிப்பு (${translateCategoryToTamil(docCategory)}): '${docTitle}'`,
+        authority && authority !== 'Administrative Office' ? `வெளியிட்டவர்: ${authority}` : '',
+        ...distinctPoints.slice(0, 4).map((p) => `• ${translateTextToTamil(p)}`),
+        primaryDeadline ? `கடைசி தேதி: ${primaryDeadline}` : '',
+        detectedChecklist.length > 0
+          ? `தேவையான ஆவணங்கள்: ${detectedChecklist.map((d) => translateTextToTamil(d)).join(', ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+  // 7. Extract Actionable Tasks & Report Recommendations (Deadline + Non-Deadline)
   const actionVerbs = [
     'submit',
     'pay',
@@ -399,26 +558,79 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
     'present',
     'remit',
     'deposit',
+    'undergo',
+    'consult',
+    'monitor',
+    'repeat',
+    'retest',
+    'schedule',
+    'book',
+    'renew',
+    'update',
+    'fix',
+    'repair',
+    'replace',
+    'rectify',
+    'avoid',
+    'follow',
+    'maintain',
+    'carry',
+  ];
+  const actionPhrases = [
+    'get a ',
+    'get the ',
+    'get your ',
+    'get tested',
+    'get checked',
+    'blood test',
+    'lab test',
+    'diagnostic test',
+    'take the test',
+    'follow-up',
+    'follow up',
+    'checkup',
+    'check-up',
+    'recommended',
+    'advised to',
+    'suggested to',
+    'need to',
+    'required to',
+    'must ',
+    'should ',
+    'take medication',
+    'take medicine',
   ];
 
-  const actionLines = rawLines.filter(
-    (line) => line.length >= 15 && line.length <= 150 && actionVerbs.some((v) => line.toLowerCase().includes(v))
-  );
+  const seenActions = new Set<string>();
+  const actionLines = effectiveCandidates.filter((line) => {
+    const low = line.toLowerCase();
+    if (line.length < 8 || line.length > 280) return false;
+    const matches =
+      actionVerbs.some((v) => new RegExp(`\\b${v}\\b`, 'i').test(low)) ||
+      actionPhrases.some((p) => low.includes(p));
+    if (!matches) return false;
+    const key = low.slice(0, 50);
+    if (seenActions.has(key)) return false;
+    seenActions.add(key);
+    return true;
+  });
 
   const actions: SynthesizedActionDraft[] = [];
   const tamilActions: string[] = [];
-  const detectedChecklist = extractRequiredDocumentChecklist(rawLines);
 
   if (actionLines.length > 0) {
-    actionLines.slice(0, 4).forEach((line, idx) => {
-      const taskTitle = line.length > 48 ? `${line.slice(0, 45).trim()}...` : line;
-      const taskDate = extractedDates[idx] || detectedDate;
+    actionLines.slice(0, 6).forEach((line, idx) => {
+      const cleanLine = simplifyToPlainLanguage(line);
+      const taskTitle = cleanLine.length > 58 ? `${cleanLine.slice(0, 55).trim()}...` : cleanLine;
+      const lineDate = extractedDates.find((d) => line.toLowerCase().includes(d.toLowerCase()));
+      const isDeadlineAction = /before|deadline|submit|pay|last date|due/i.test(line);
+      const taskDate = lineDate || (isDeadlineAction ? detectedDate : '');
       const dateMeta = taskDate
         ? parseDateTokens(taskDate)
         : { dateNum: '', dateMonth: '', daysLeft: '' };
       const priorityText = detectSmartPriority(line, trimmedOcr, idx);
       const taskDateTime = taskDate
-        ? detectedTime
+        ? detectedTime && (lineDate || isDeadlineAction)
           ? `${taskDate} • ${detectedTime}`
           : taskDate
         : '';
@@ -426,13 +638,13 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
       actions.push({
         id: crypto.randomUUID(),
         title: taskTitle,
-        description: line,
+        description: cleanLine,
         dateTime: taskDateTime,
         dateNum: dateMeta.dateNum,
         dateMonth: dateMeta.dateMonth,
         daysLeft: dateMeta.daysLeft,
         priorityText,
-        statusText: taskDateTime ? 'Extracted from notice' : 'No deadline in file',
+        statusText: taskDateTime ? 'Extracted from notice' : 'Action / Recommendation from report',
         quote: `"${line}"`,
         category: docCategory,
         isConfirmed: true,
@@ -440,7 +652,8 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
         checklistItems: detectedChecklist,
         documentTitle: docTitle,
       });
-      tamilActions.push(`ஆவணத்தில் குறிப்பிடப்பட்டுள்ள பணி: ${taskTitle}`);
+      const taAction = translateTextToTamil(cleanLine);
+      tamilActions.push(taskDateTime ? `${taAction} (கடைசி தேதி: ${taskDateTime})` : taAction);
     });
   } else if (docCategory.includes('Fee')) {
     const meta = hasDeadline
@@ -608,44 +821,166 @@ export function synthesizeNoticeAnalysis(ocrText: string, titleHint: string): No
   };
 }
 
+const QA_STOP_WORDS = new Set([
+  'what', 'when', 'where', 'which', 'who', 'whom', 'whose', 'why', 'how',
+  'this', 'that', 'these', 'those', 'there', 'here', 'about', 'with', 'from',
+  'have', 'has', 'had', 'does', 'did', 'will', 'would', 'should', 'could',
+  'please', 'tell', 'document', 'notice', 'file', 'they', 'their', 'them',
+  'your', 'you', 'can', 'are', 'for', 'the', 'and', 'any', 'into', 'need',
+  'is', 'am', 'was', 'were', 'be', 'been', 'being', 'do', 'in', 'on', 'at',
+  'to', 'of', 'it', 'its', 'or', 'as', 'by', 'if', 'an', 'my', 'me', 'we',
+  'us', 'so', 'not', 'but', 'all', 'get', 'got', 'let', 'per', 'via', 'also',
+]);
+const SHORT_DOMAIN_TERMS = new Set(['id', 'cv', 'ug', 'pg', 'rs']);
+
 /**
  * Local fallback matching Android NoticeAiAssistant.answerQuestion when backend is unreachable.
  */
 export function answerNoticeQuestionOffline(question: string, doc: NoticeAnalysisDraft): string {
   const q = question.toLowerCase().trim();
+  if (!q) return 'Please enter a question about this notice.';
+  const lines = doc.rawOcrText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   if (/deadline|due date|by when|last date|when/.test(q)) {
     if (doc.primaryDeadline) {
       const rem = doc.daysRemaining ? ` (${doc.daysRemaining})` : '';
       return `The primary deadline for '${doc.documentTitle}' is ${doc.primaryDeadline}${rem}.`;
     }
-    return `No specific deadline date was found in '${doc.documentTitle}'.`;
+    return 'Not mentioned in the notice.';
   }
-  if (/action|what should i do|to do|steps|task/.test(q)) {
+  if (/document|bring|attach|enclosure|certificate|id proof/.test(q)) {
+    if (doc.requiredDocuments.length > 0) {
+      return `Required documents identified:\n${doc.requiredDocuments.map((d) => `• ${d}`).join('\n')}`;
+    }
+    const matched = lines.filter((l) =>
+      /bring|attach|enclose|certificate|id proof|aadhaar|aadhar|photo|receipt|form|copy|hall ticket/i.test(l)
+    );
+    return matched.length > 0
+      ? `Document requirements from the notice:\n${matched.slice(0, 3).map((l) => `• ${l}`).join('\n')}`
+      : 'Not mentioned in the notice.';
+  }
+  if (/action|what should i do|to do|steps|task|how to|apply|process/.test(q)) {
     if (doc.actions.length > 0) {
       return `Actions identified from this notice:\n${doc.actions
         .map((a) => (a.dateTime ? `• ${a.title} (Due: ${a.dateTime})` : `• ${a.title}`))
         .join('\n')}`;
     }
-    return 'No immediate action tasks were detected in this notice.';
+    return 'Not mentioned in the notice.';
   }
   if (/who|authority|issued|department|office/.test(q)) {
     return `This document was issued by ${doc.issuingAuthority}${doc.referenceNumber ? ` (Ref: ${doc.referenceNumber})` : ''}.`;
   }
-  if (/fee|cost|amount|pay|fine|price/.test(q)) {
-    const feeLines = doc.rawOcrText
-      .split(/\r?\n/)
-      .filter((l) => /fee|rs|inr|₹|amount|pay|fine|penalty/i.test(l));
+  if (/contact|email|phone|call|helpline/.test(q)) {
+    const contactLines = lines.filter((l) => /@|phone|tel|contact|helpline|\b\d{10}\b/i.test(l));
+    return contactLines.length > 0
+      ? `Contact details in the notice:\n${contactLines.slice(0, 3).map((l) => `• ${l}`).join('\n')}`
+      : 'Not mentioned in the notice.';
+  }
+  if (/eligib|criteria|who can|qualif/.test(q)) {
+    const eligLines = lines.filter((l) =>
+      /eligib|only for|students of|final year|semester|cgpa|percentage|must have/i.test(l)
+    );
+    return eligLines.length > 0
+      ? `Eligibility / conditions from the notice:\n${eligLines.slice(0, 3).map((l) => `• ${l}`).join('\n')}`
+      : 'Not mentioned in the notice.';
+  }
+  if (/fee|cost|amount|pay|fine|penalty|price/.test(q)) {
+    const feeLines = lines.filter((l) => /fee|rs|inr|₹|amount|pay|fine|penalty/i.test(l));
     return feeLines.length > 0
       ? `Payment & fee details extracted from the notice:\n${feeLines
           .slice(0, 3)
-          .map((l) => `• ${l.trim()}`)
+          .map((l) => `• ${l}`)
           .join('\n')}`
-      : 'No specific fee or financial penalty was detected in this document.';
+      : 'Not mentioned in the notice.';
   }
   if (/tamil/.test(q)) {
     return `தமிழ் விளக்கம்:\n${doc.tamilExplanation}`;
   }
+  if (/summary|what is this|about|explain|purpose/.test(q)) {
+    return doc.simpleExplanation || doc.keySummary;
+  }
 
-  return doc.simpleExplanation || doc.keySummary;
+  const keywords = q
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => (w.length >= 3 || SHORT_DOMAIN_TERMS.has(w)) && !QA_STOP_WORDS.has(w));
+
+  const searchable = Array.from(
+    new Set([
+      ...lines,
+      ...doc.actions.map((a) => `${a.title}: ${a.description}`),
+      ...doc.requiredDocuments.map((d) => `Required document: ${d}`),
+    ])
+  );
+
+  const scored = searchable
+    .map((candidate) => {
+      const cLow = candidate.toLowerCase();
+      const score = keywords.reduce((sum, kw) => {
+        if (new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(cLow)) return sum + 3;
+        if (cLow.includes(kw)) return sum + 1;
+        return sum;
+      }, 0);
+      return { candidate, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  if (scored.length > 0) {
+    return `From the notice:\n${scored.slice(0, 3).map((s) => `• ${s.candidate}`).join('\n')}`;
+  }
+
+  return 'Not mentioned in the notice.';
+}
+
+interface PythonAnalyzeResponse {
+  success?: boolean;
+  what_is_it_about?: string;
+  tamil_explanation?: string;
+  primary_deadline?: string;
+  required_documents?: string[];
+  tamil_actions?: string[];
+}
+
+/**
+ * Best-effort enrichment via PHP -> Python AI engine (ai/analyze_notice.php).
+ * Falls back cleanly to the local draft if backend/Python is unreachable.
+ */
+export async function enrichNoticeWithPythonAi(
+  local: NoticeAnalysisDraft,
+  rawText: string
+): Promise<NoticeAnalysisDraft> {
+  if (!rawText.trim()) return { ...local, aiEngine: local.aiEngine || 'On-Device AI' };
+  try {
+    const { apiClient } = await import('@/services/apiClient');
+    const res = await apiClient.post<PythonAnalyzeResponse>('ai/analyze_notice.php', {
+      document_title: local.documentTitle,
+      document_text: rawText.slice(0, 25000),
+    });
+    const data = res.data;
+    if (!data?.success) {
+      return { ...local, aiEngine: local.aiEngine || 'On-Device AI' };
+    }
+    const mergedDocs = Array.from(
+      new Set([...local.requiredDocuments, ...(data.required_documents || [])])
+    ).slice(0, 6);
+    const about = data.what_is_it_about?.trim() || local.whatIsItAbout;
+    return {
+      ...local,
+      simpleExplanation: about,
+      whatIsItAbout: about,
+      tamilExplanation: data.tamil_explanation?.trim() || local.tamilExplanation,
+      primaryDeadline: local.primaryDeadline || data.primary_deadline?.trim() || '',
+      requiredDocuments: mergedDocs,
+      tamilActions:
+        data.tamil_actions && data.tamil_actions.length > 0 ? data.tamil_actions : local.tamilActions,
+      aiEngine: 'Python AI via PHP',
+    };
+  } catch {
+    return { ...local, aiEngine: local.aiEngine || 'On-Device AI' };
+  }
 }

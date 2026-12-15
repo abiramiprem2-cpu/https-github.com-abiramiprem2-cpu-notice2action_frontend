@@ -14,6 +14,8 @@ export const ROUTES = {
   REVIEW_ACTIONS: '/review-actions',
   UPCOMING_ACTIONS: '/upcoming-actions',
   DOCUMENTS: '/documents',
+  MULTI_DOC_HUB: '/multi-doc-hub',
+  DOC_INSIGHTS: '/doc-insights',
   DOCUMENT_DETAILS: '/documents/:id',
   SHARE_NOTICE: '/documents/:id/share',
   TASKS: '/tasks',
@@ -44,7 +46,8 @@ export type NavIconKey =
   | 'settings'
   | 'language'
   | 'help'
-  | 'palette';
+  | 'palette'
+  | 'charts';
 
 export interface NavItemConfig {
   label: string;
@@ -66,6 +69,8 @@ export const SIDEBAR_NAV_GROUPS: NavGroupConfig[] = [
       { label: 'Dashboard', to: ROUTES.DASHBOARD, icon: 'dashboard' },
       { label: 'Scan Notice', to: ROUTES.SCAN, icon: 'scan' },
       { label: 'Upload Document', to: ROUTES.UPLOAD, icon: 'upload' },
+      { label: 'Smart Multi-Doc AI', to: ROUTES.MULTI_DOC_HUB, icon: 'ai' },
+      { label: 'Charts & Compare', to: ROUTES.DOC_INSIGHTS, icon: 'charts' },
       { label: 'My Documents', to: ROUTES.DOCUMENTS, icon: 'documents' },
       { label: 'My Tasks', to: ROUTES.TASKS, icon: 'tasks' },
       { label: 'Reminders', to: ROUTES.REMINDERS, icon: 'reminders' },
@@ -102,6 +107,8 @@ export const ROUTE_TITLES: Record<string, string> = {
   [ROUTES.REVIEW_ACTIONS]: 'Review Suggested Actions',
   [ROUTES.UPCOMING_ACTIONS]: 'Upcoming Actions',
   [ROUTES.DOCUMENTS]: 'My Documents',
+  [ROUTES.MULTI_DOC_HUB]: 'Smart Multi-Doc AI Hub',
+  [ROUTES.DOC_INSIGHTS]: 'Document Charts & Compare',
   [ROUTES.TASKS]: 'My Tasks',
   [ROUTES.TASK_NEW]: 'Create Task',
   [ROUTES.REMINDERS]: 'Reminders',

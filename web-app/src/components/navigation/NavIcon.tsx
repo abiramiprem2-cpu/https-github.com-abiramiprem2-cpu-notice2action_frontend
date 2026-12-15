@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Bell,
   Calendar,
   Camera,
@@ -29,6 +30,7 @@ const ICON_MAP = {
   language: Globe,
   help: HelpCircle,
   palette: Palette,
+  charts: BarChart3,
 } as const;
 
 export function NavIcon({ icon, size = 18 }: { icon: NavIconKey; size?: number }) {

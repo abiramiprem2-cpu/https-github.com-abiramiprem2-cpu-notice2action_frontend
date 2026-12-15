@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.platform.LocalContext
 import com.simats.notice2action.data.AuthRepository
 import com.simats.notice2action.data.SessionManager
@@ -646,6 +647,7 @@ fun LoginScreen(
     val context = LocalContext.current
     var email by remember { mutableStateOf(SessionManager.getSavedEmail(context)) }
     var password by remember { mutableStateOf(SessionManager.getSavedPassword(context)) }
+    var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     val coroutineScope = rememberCoroutineScope()
@@ -759,8 +761,13 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     placeholder = { Text(text = "Enter your password", color = Color(0xFF94A3B8), fontSize = 14.sp) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    trailingIcon = { Icon(Icons.Default.Lock, contentDescription = "Password", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp)) },
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        PasswordVisibilityIconButton(
+                            visible = passwordVisible,
+                            onToggle = { passwordVisible = !passwordVisible }
+                        )
+                    },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color(0xFF2563EB),
@@ -990,6 +997,7 @@ fun CreateAccountScreen(
                     color = Color(0xFF334155)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+                var createPasswordVisible by remember { mutableStateOf(false) }
                 OutlinedTextField(
                     value = password,
                     onValueChange = { 
@@ -999,8 +1007,13 @@ fun CreateAccountScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     placeholder = { Text(text = "Create password (min. 6 characters)", color = Color(0xFF94A3B8), fontSize = 14.sp) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    trailingIcon = { Icon(Icons.Default.Lock, contentDescription = "Password", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp)) },
+                    visualTransformation = if (createPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        PasswordVisibilityIconButton(
+                            visible = createPasswordVisible,
+                            onToggle = { createPasswordVisible = !createPasswordVisible }
+                        )
+                    },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color(0xFF2563EB),
@@ -1256,6 +1269,7 @@ fun ForgotPasswordScreen(
                         color = Color(0xFF334155)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
+                    var newPasswordVisible by remember { mutableStateOf(false) }
                     OutlinedTextField(
                         value = newPassword,
                         onValueChange = { 
@@ -1264,8 +1278,13 @@ fun ForgotPasswordScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        visualTransformation = PasswordVisualTransformation(),
-                        trailingIcon = { Icon(Icons.Default.Lock, contentDescription = "Password", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp)) },
+                        visualTransformation = if (newPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            PasswordVisibilityIconButton(
+                                visible = newPasswordVisible,
+                                onToggle = { newPasswordVisible = !newPasswordVisible }
+                            )
+                        },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color(0xFF2563EB),
@@ -1284,6 +1303,7 @@ fun ForgotPasswordScreen(
                         color = Color(0xFF334155)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
+                    var confirmPasswordVisible by remember { mutableStateOf(false) }
                     OutlinedTextField(
                         value = confirmPassword,
                         onValueChange = { 
@@ -1292,8 +1312,13 @@ fun ForgotPasswordScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        visualTransformation = PasswordVisualTransformation(),
-                        trailingIcon = { Icon(Icons.Default.Lock, contentDescription = "Password", tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp)) },
+                        visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            PasswordVisibilityIconButton(
+                                visible = confirmPasswordVisible,
+                                onToggle = { confirmPasswordVisible = !confirmPasswordVisible }
+                            )
+                        },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color(0xFF2563EB),
@@ -1427,5 +1452,20 @@ fun ForgotPasswordScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PasswordVisibilityIconButton(
+    visible: Boolean,
+    onToggle: () -> Unit
+) {
+    IconButton(onClick = onToggle) {
+        Icon(
+            imageVector = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+            contentDescription = if (visible) "Hide password" else "Show password",
+            tint = Color(0xFF64748B),
+            modifier = Modifier.size(20.dp)
+        )
     }
 }

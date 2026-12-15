@@ -64,6 +64,14 @@ const ShareNoticePage = lazyNamed(
   () => import('@/pages/documents/ShareNoticePage'),
   'ShareNoticePage'
 );
+const SmartMultiDocPage = lazyNamed(
+  () => import('@/pages/documents/SmartMultiDocPage'),
+  'SmartMultiDocPage'
+);
+const DocumentInsightsPage = lazyNamed(
+  () => import('@/pages/documents/DocumentInsightsPage'),
+  'DocumentInsightsPage'
+);
 
 const MyTasksPage = lazyNamed(() => import('@/pages/tasks/MyTasksPage'), 'MyTasksPage');
 const TaskFormPage = lazyNamed(() => import('@/pages/tasks/TaskFormPage'), 'TaskFormPage');
@@ -143,6 +151,8 @@ export function AppRouter() {
               <Route path={ROUTES.REVIEW_ACTIONS} element={<ReviewSuggestedActionsPage />} />
               <Route path={ROUTES.UPCOMING_ACTIONS} element={<UpcomingActionsPage />} />
               <Route path={ROUTES.DOCUMENTS} element={<MyDocumentsPage />} />
+              <Route path={ROUTES.MULTI_DOC_HUB} element={<SmartMultiDocPage />} />
+              <Route path={ROUTES.DOC_INSIGHTS} element={<DocumentInsightsPage />} />
               <Route path={ROUTES.DOCUMENT_DETAILS} element={<DocumentDetailsPage />} />
               <Route path={ROUTES.SHARE_NOTICE} element={<ShareNoticePage />} />
               <Route path={ROUTES.TASKS} element={<MyTasksPage />} />

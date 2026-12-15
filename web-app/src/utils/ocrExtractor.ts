@@ -151,8 +151,13 @@ async function renderPdfPagesAndExtractText(
     }
   }
 
-  // Extract remaining text-only pages cleanly if > 3 pages
-  for (let i = maxPreviewPages + 1; i <= Math.min(pageCount, 12); i += 1) {
+  // Extract remaining text-only pages cleanly if > 3 pages (supports >10-page reports up to 50 pages)
+  const maxTextPages = Math.min(pageCount, 50);
+  for (let i = maxPreviewPages + 1; i <= maxTextPages; i += 1) {
+    onProgress?.({
+      progress: 50 + Math.round(((i - maxPreviewPages) / Math.max(1, maxTextPages - maxPreviewPages)) * 30),
+      status: `Extracting text from PDF page ${i} of ${maxTextPages}...`,
+    });
     const page = await pdf.getPage(i);
     const textContent = await page.getTextContent();
     const pageText = textContent.items
@@ -176,7 +181,20 @@ async function renderPdfPagesAndExtractText(
     };
   }
 
-  // Scanned PDF fallback: run Tesseract OCR on rendered page canvases
+  // Scanned PDF fallback: render remaining pages up to 20 and run Tesseract OCR
+  const maxScannedOcrPages = Math.min(pageCount, 20);
+  for (let i = maxPreviewPages + 1; i <= maxScannedOcrPages; i += 1) {
+    const page = await pdf.getPage(i);
+    const viewport = page.getViewport({ scale: 1.5 });
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (context) {
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      await page.render({ canvasContext: context, viewport, canvas }).promise;
+      canvasForOcr.push(canvas);
+    }
+  }
   if (canvasForOcr.length > 0) {
     onProgress?.({ progress: 55, status: 'Scanned PDF detected. Running visual OCR...' });
     const ocrTexts: string[] = [];

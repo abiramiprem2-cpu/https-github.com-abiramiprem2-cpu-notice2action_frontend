@@ -3,6 +3,7 @@ import { documentService, taskService } from '@/services';
 import type { ReminderItem } from '@/types';
 import {
   detectCaptureFileKind,
+  enrichNoticeWithPythonAi,
   ensureDocumentReminder,
   extractNoticeDocumentText,
   formatFileSize,
@@ -126,10 +127,11 @@ export function DocumentCaptureProvider({ children }: { children: ReactNode }) {
             analysisStatus: 'Extracting deadlines, summary & action items...',
           }));
 
-          const draft = synthesizeNoticeAnalysis(
+          const localDraft = synthesizeNoticeAnalysis(
             extractedText,
             state.fileName || 'Official Notice Document'
           );
+          const draft = await enrichNoticeWithPythonAi(localDraft, extractedText);
 
           setState((prev) => ({
             ...prev,
