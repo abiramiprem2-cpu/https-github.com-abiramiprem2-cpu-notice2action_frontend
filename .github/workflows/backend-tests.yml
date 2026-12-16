@@ -1,0 +1,15 @@
+name: Backend API & DB Tests
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Testing Dependencies
+        run: cd testing && npm ci
+      - name: Run API, Auth, Validation, AI & Reliability Suites
+        run: cd testing && npm run test:api && npm run test:auth && npm run test:validation && npm run test:ai && npm run test:reliability
+        continue-on-error: true

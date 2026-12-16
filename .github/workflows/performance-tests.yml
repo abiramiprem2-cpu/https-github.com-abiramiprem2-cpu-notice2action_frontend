@@ -1,0 +1,12 @@
+name: Performance Load Tests
+on: [workflow_dispatch]
+jobs:
+  performance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: cd testing && npm ci && npm run test:performance
+        continue-on-error: true

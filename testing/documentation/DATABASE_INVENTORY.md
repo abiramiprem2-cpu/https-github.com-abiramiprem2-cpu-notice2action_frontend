@@ -1,0 +1,10 @@
+# Database Inventory — `notice2action` (MySQL)
+
+1. `users` (`id` PK, `name`, `email` UNIQUE, `password`, `created_at`)
+2. `profiles` (`user_id` PK/FK -> `users.id`, `image_path`, `role`, `phone`, `address`, `created_at`, `updated_at`)
+3. `documents` (`id` PK, `user_id`, `document_title`, `category`, `simple_explanation`, `key_summary`, `primary_deadline`, `days_remaining`, `issuing_authority`, `raw_ocr_text`, `actions_json`, `file_path`, `is_locked`, `created_at`, `expiry_date`)
+4. `document_insights` (`id` PK, `document_id`, `user_id`, `doc_type`, `classification_confidence`, `needs_confirmation`, `is_sensitive`, `file_path`, `file_size`, `mime_type`, `analysis_json`, `evidence_json`, `created_at`, `updated_at`)
+5. `tasks` (`id` PK, `user_id`, `document_id`, `title`, `description`, `date_time`, `priority`, `status`, `is_completed`, `category`, `checklist_json`, `created_at`)
+6. `reminders` (`id` PK, `user_id`, `document_id`, `title`, `remind_at`, `is_active`, `created_at`)
+7. `notice_chat_logs` (`id` PK, `user_id`, `document_id`, `question`, `answer`, `created_at`)
+8. `otp_verifications` (`id` PK, `user_id`, `otp_code`, `expires_at`, `created_at`)

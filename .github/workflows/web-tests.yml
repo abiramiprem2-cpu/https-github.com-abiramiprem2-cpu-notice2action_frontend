@@ -1,0 +1,24 @@
+name: Web Selenium Tests
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  web-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Web & Test dependencies
+        run: |
+          cd web-app && npm ci && npm run build
+          cd ../testing && npm ci
+      - name: Run Web & Accessibility Tests
+        run: |
+          cd web-app && npx vite preview --port 5173 &
+          sleep 3
+          cd ../testing && npx mocha tests/web/**/*.test.js tests/accessibility/**/*.test.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-test-reports
+          path: testing/reports/

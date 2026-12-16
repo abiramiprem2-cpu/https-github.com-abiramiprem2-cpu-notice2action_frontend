@@ -1,0 +1,7 @@
+{
+  "spec": ["tests/**/*.test.js"],
+  "timeout": 25000,
+  "slow": 3000,
+  "bail": false,
+  "reporter": "spec"
+}
